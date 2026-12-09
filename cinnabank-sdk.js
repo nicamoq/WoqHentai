@@ -1,8 +1,29 @@
+// CinnaBank (CinnaPay) client SDK v2 — for partner sites such as WoqHentai.
+//
+// What changed vs v1 (the API-hardening migration):
+//   * apiBaseUrl defaults to https://cinnapay.com. The old default,
+//     https://cinnabank.vercel.app, now 308-redirects there — and browsers
+//     refuse to follow a redirect on a CORS preflight that carries an
+//     Authorization header, so every /api call died with a CORS error while
+//     direct-to-Firebase login kept working. A legacy base URL passed in
+//     config is remapped automatically.
+//   * signup() no longer writes users/{uid} or transactions from the client
+//     (Firestore rules deny both). It creates the Firebase Auth user, then
+//     calls the server-side POST /api/account?action=provision, which
+//     creates the profile, the private card doc, and the welcome bonus.
+//   * Money calls trust the server, not local state: no client-side balance
+//     pre-check (it goes stale), and userData is re-fetched after a
+//     successful call so balances always reflect server truth.
+//   * Chat / money-request / payment-link helpers were removed: those
+//     writes are server-only now (the transfer endpoint flips request and
+//     link status transactionally). The full-featured surface, if ever
+//     needed again, would go through new server endpoints, not Firestore.
+
 import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/12.14.0/firebase-app.js";
-import { getFirestore, doc, getDoc, setDoc, addDoc, collection, serverTimestamp, onSnapshot } from "https://www.gstatic.com/firebasejs/12.14.0/firebase-firestore.js";
+import { getFirestore, doc, getDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/12.14.0/firebase-firestore.js";
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/12.14.0/firebase-auth.js";
 
-const firebaseConfig = {
+const DEFAULT_FIREBASE_CONFIG = {
   apiKey:            "AIzaSyCRLhAHtcKU54-utFf_LWUFD2cBO5_Cok4",
   authDomain:        "cinnabank.firebaseapp.com",
   projectId:         "cinnabank",
@@ -11,51 +32,149 @@ const firebaseConfig = {
   appId:             "1:162136260228:web:30bd93eca36945811c4cd1",
 };
 
-// Initialize Firebase safely
-const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
-const db = getFirestore(app);
-const auth = getAuth(app);
+export const CINNAPAY_API_BASE = "https://cinnapay.com";
+
+// Hosts that redirect to CINNAPAY_API_BASE. Never point the SDK at these:
+// the 308 kills CORS preflights for POSTs with an Authorization header.
+const LEGACY_API_HOSTS = new Set(["cinnabank.vercel.app"]);
+
+function normalizeApiBaseUrl(url) {
+  if (url == null || url === "") return ""; // same-origin (e.g. cinnapay.com itself)
+  const trimmed = String(url).replace(/\/+$/, "");
+  try {
+    const parsed = new URL(trimmed);
+    if (LEGACY_API_HOSTS.has(parsed.hostname)) {
+      console.warn(
+        `[CinnaBank SDK] apiBaseUrl "${trimmed}" now permanently redirects to ${CINNAPAY_API_BASE} ` +
+        `(308 — breaks CORS preflights). Remapping automatically; update your config.`
+      );
+      return CINNAPAY_API_BASE;
+    }
+    return trimmed;
+  } catch {
+    return trimmed; // relative path like "/api-host"
+  }
+}
+
+const NAME_RE = /^[a-zA-Z]+(?: [a-zA-Z]+)?$/;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Module-level Firebase app/auth/db, lazily built from the first instance's
+// config so multiple SDK instances share one app (previous behavior).
+let sharedAuth = null;
+let sharedDb = null;
+function ensureFirebase(firebaseConfig) {
+  const app = getApps().length === 0
+    ? initializeApp(firebaseConfig || DEFAULT_FIREBASE_CONFIG)
+    : getApp();
+  if (!sharedAuth) sharedAuth = getAuth(app);
+  if (!sharedDb) sharedDb = getFirestore(app);
+  return { auth: sharedAuth, db: sharedDb };
+}
 
 export class CinnaBank {
   /**
-   * Initialize the Cinnabank SDK.
-   * @param {object} [config] - Configuration settings
-   * @param {string} [config.apiBaseUrl] - Custom API base URL (defaults to "https://cinnabank.vercel.app")
+   * @param {object} [config]
+   * @param {string} [config.apiBaseUrl] - API origin. Defaults to
+   *   "https://cinnapay.com". Pass "" for same-origin calls. The legacy
+   *   "https://cinnabank.vercel.app" is auto-remapped (see header).
+   * @param {object} [config.firebaseConfig] - Override the bundled
+   *   CinnaPay Firebase config (rarely needed).
    */
   constructor(config = {}) {
-    this.apiBaseUrl = config.apiBaseUrl || "https://cinnabank.vercel.app";
-    this.user = null;
-    this.userData = null;
-    this.isNewUser = false;
+    this.apiBaseUrl = config.apiBaseUrl === undefined
+      ? CINNAPAY_API_BASE
+      : normalizeApiBaseUrl(config.apiBaseUrl);
+    const { auth, db } = ensureFirebase(config.firebaseConfig);
+    this._auth = auth;
+    this._db = db;
+    this.user = null;       // Firebase Auth user (or null)
+    this.userData = null;   // users/{uid} doc data (or null)
+    this.isNewUser = false; // true only right after a successful signup()
+  }
+
+  // ── Internal helpers ──────────────────────────────────────────────────
+
+  /** Authenticated POST to the CinnaPay API. Throws Error w/ .status on HTTP errors. */
+  async _api(path, body = {}) {
+    if (!this.user) throw new Error("No user authenticated.");
+    const token = await this.user.getIdToken();
+    let response;
+    try {
+      response = await fetch(`${this.apiBaseUrl}${path}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(body),
+      });
+    } catch (e) {
+      // A fetch TypeError here almost always means CORS or a dead/redirecting
+      // host — surface that instead of the browser's opaque "Failed to fetch".
+      throw new Error(
+        `Network error calling CinnaPay API (${path}). Check apiBaseUrl ("${this.apiBaseUrl || location.origin}") ` +
+        `and that this site's origin (${location.origin}) is in the server CORS allowlist. Original: ${e.message}`
+      );
+    }
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const err = new Error(typeof result.error === "string" ? result.error : `Request failed (${response.status})`);
+      err.status = response.status;
+      throw err;
+    }
+    return result;
+  }
+
+  /** Re-read users/{uid} from Firestore and refresh this.userData. */
+  async refreshProfile() {
+    if (!this.user) throw new Error("No user authenticated.");
+    const snap = await getDoc(doc(this._db, "users", this.user.uid));
+    this.userData = snap.exists() ? snap.data() : null;
+    return this.userData;
   }
 
   /**
-   * Listens to auth state changes and loads the corresponding Cinnabank user profile in real-time.
-   * @param {function(user, userData)} callback - Called on auth or profile change with (user, userData)
-   * @returns {function} Unsubscribe function to clean up listeners
+   * Server-side provisioning with retries (mirrors the main web app's
+   * src/lib/account.ts: a lost response shouldn't strand a fresh signup).
+   * Idempotent server-side — the welcome bonus is granted at most once.
+   */
+  async _provision(name) {
+    let lastErr = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await this._api("/api/account?action=provision", { name });
+      } catch (e) {
+        lastErr = e;
+        if (attempt < 2) await sleep(800 * (attempt + 1));
+      }
+    }
+    throw lastErr;
+  }
+
+  // ── Authentication ────────────────────────────────────────────────────
+
+  /**
+   * Listen to auth state; callback(user, userData) fires on login/logout and
+   * on every profile-doc change (balance, name, skin...). userData is null
+   * when signed out OR when the Auth account has no profile yet (see
+   * completeSignup). Returns an unsubscribe function.
    */
   onAuthStateChanged(callback) {
     let unsubscribeSnapshot = null;
 
-    const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
+    const unsubscribeAuth = onAuthStateChanged(this._auth, (user) => {
       if (unsubscribeSnapshot) {
         unsubscribeSnapshot();
         unsubscribeSnapshot = null;
       }
-
       if (user) {
         this.user = user;
-        // Listen to profile updates in real-time
-        unsubscribeSnapshot = onSnapshot(doc(db, 'users', user.uid), (snap) => {
-          if (snap.exists()) {
-            this.userData = snap.data();
-            callback(this.user, this.userData);
-          } else {
-            this.userData = null;
-            callback(this.user, null);
-          }
+        unsubscribeSnapshot = onSnapshot(doc(this._db, "users", user.uid), (snap) => {
+          this.userData = snap.exists() ? snap.data() : null;
+          callback(this.user, this.userData);
         }, (error) => {
-          console.error("Cinnabank SDK: Error listening to user profile:", error);
+          console.error("CinnaBank SDK: Error listening to user profile:", error);
         });
       } else {
         this.user = null;
@@ -71,236 +190,147 @@ export class CinnaBank {
   }
 
   /**
-   * Log in to an existing Cinnabank account.
-   * @param {string} email 
-   * @param {string} password 
+   * Sign in to an existing CinnaPay account.
+   * If the Auth account exists but has no profile (e.g. a signup interrupted
+   * by the old client-side flow), rejects with err.code === "profile-missing"
+   * and leaves this.user set so completeSignup(name) can repair it.
    * @returns {Promise<{user, userData}>}
    */
   async login(email, password) {
-    const cred = await signInWithEmailAndPassword(auth, email, password);
-    const snap = await getDoc(doc(db, 'users', cred.user.uid));
-    if (!snap.exists()) {
-      throw new Error("Account data not found in Cinnabank registry.");
-    }
+    const cred = await signInWithEmailAndPassword(this._auth, email, password);
     this.user = cred.user;
-    this.userData = snap.data();
     this.isNewUser = false;
+    const snap = await getDoc(doc(this._db, "users", cred.user.uid));
+    if (!snap.exists()) {
+      const err = new Error(
+        "Signed in, but this account has no CinnaPay profile yet (an earlier signup may have been interrupted). " +
+        "Call completeSignup(name) to finish creating it."
+      );
+      err.code = "profile-missing";
+      throw err;
+    }
+    this.userData = snap.data();
     return { user: this.user, userData: this.userData };
   }
 
   /**
-   * Create a new Cinnabank account and provision the ₱1,000 welcome balance.
-   * @param {string} name 
-   * @param {string} email 
-   * @param {string} password 
+   * Create a CinnaPay account: Firebase Auth signup, then server-side
+   * provisioning (₱1,000 welcome bonus, account/card numbers generated by
+   * the server — clients can no longer write the profile doc directly).
+   * If provisioning fails after the Auth user was created, rejects with
+   * err.code === "provision-failed" and leaves this.user signed in so the
+   * caller can retry via completeSignup(name).
    * @returns {Promise<{user, userData}>}
    */
   async signup(name, email, password) {
-    // Validate display name compliance
-    const nameRegex = /^[a-zA-Z]+(?: [a-zA-Z]+)?$/;
-    if (!nameRegex.test(name)) {
+    if (!NAME_RE.test(name)) {
       throw new Error('Name can only contain letters and a single space between words (e.g., "Woq Chan"). No numbers or special characters.');
     }
-
-    const cred = await createUserWithEmailAndPassword(auth, email, password);
-
-    // Generate random mock account & virtual card details
-    const accountNumber = Math.floor(1000000000 + Math.random() * 9000000000).toString();
-    const cardNumber = Array.from({ length: 4 }, () => Math.floor(1000 + Math.random() * 9000)).join('');
-    const expYear    = new Date().getFullYear() + 3 + Math.floor(Math.random() * 3);
-    const expMonth   = String(Math.floor(1 + Math.random() * 12)).padStart(2, '0');
-    const cardExpiry = `${expMonth}/${String(expYear).slice(2)}`;
-    const cardCVV    = String(Math.floor(100 + Math.random() * 900));
-
-    const userData = {
-      name, email,
-      balance: 1000,
-      accountNumber,
-      cardNumber, cardExpiry, cardCVV,
-      createdAt: serverTimestamp(),
-      photoURL: '',
-    };
-
-    // Save profile doc and welcome transaction credit in parallel
-    await Promise.all([
-      setDoc(doc(db, 'users', cred.user.uid), userData),
-      addDoc(collection(db, 'transactions'), {
-        userId: cred.user.uid,
-        type: 'credit',
-        amount: 1000,
-        note: 'Welcome bonus',
-        counterparty: 'Cinnabank',
-        source: 'welcome',
-        balanceAfter: 1000,
-        createdAt: serverTimestamp(),
-      }),
-    ]);
-
+    const cred = await createUserWithEmailAndPassword(this._auth, email, password);
     this.user = cred.user;
-    this.userData = userData;
+    try {
+      await this._provision(name);
+    } catch (e) {
+      const err = new Error(
+        `Account created, but profile setup failed (${e.message}). ` +
+        `Sign-in still works — call completeSignup("${name}") to finish; the welcome bonus is granted once, by the server.`
+      );
+      err.code = "provision-failed";
+      err.cause = e;
+      throw err;
+    }
     this.isNewUser = true;
+    await this.refreshProfile();
     return { user: this.user, userData: this.userData };
   }
 
   /**
-   * Process a payment (transfer) to a merchant account.
-   * @param {string} receiverUid - Merchant's Cinnabank UID
-   * @param {number} amount - Payment amount
-   * @param {string} note - Payment note/description
-   * @param {object} [options] - Optional parameters for payment requests and links
-   * @param {string} [options.chatId] - ID of the chat if resolving a payment request
-   * @param {string} [options.requestId] - ID of the message request in the chat
-   * @param {string} [options.linkId] - ID of the payment link/QR code
-   * @returns {Promise<object>} Response details from Cinnabank serverless function
+   * Finish/repair a signup whose profile was never provisioned (interrupted
+   * signup, or an account orphaned by the pre-hardening client-side flow).
+   * Safe to call for healthy accounts too — provisioning is idempotent.
+   * @returns {Promise<{user, userData}>}
    */
-  async processPayment(receiverUid, amount, note, options = {}) {
-    if (!this.user || !this.userData) {
-      throw new Error("No user authenticated.");
+  async completeSignup(name) {
+    if (!this.user) throw new Error("No user authenticated. Log in first, then call completeSignup(name).");
+    if (!NAME_RE.test(name)) {
+      throw new Error('Name can only contain letters and a single space between words (e.g., "Woq Chan"). No numbers or special characters.');
     }
-
-    const balance = this.userData.balance || 0;
-    if (balance < amount) {
-      throw new Error(`Insufficient balance. Your account has ₱${balance.toFixed(2)}.`);
-    }
-
-    const token = await this.user.getIdToken();
-    const payload = {
-      receiverUid,
-      amount,
-      note,
-      ...options
-    };
-
-    const response = await fetch(`${this.apiBaseUrl}/api/transfer`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify(payload)
-    });
-
-    const result = await response.json();
-    if (!response.ok) {
-      throw new Error(result.error || 'Payment failed');
-    }
-
-    // Deduct locally on success to keep client states updated optimistically
-    this.userData.balance -= amount;
-
-    return result;
+    const result = await this._provision(name);
+    this.isNewUser = result.provisioned !== false;
+    await this.refreshProfile();
+    return { user: this.user, userData: this.userData };
   }
 
-  /**
-   * Helper to perform secure loan transactions.
-   * @private
-   */
-  async _handleLoan(action, amount) {
-    if (!this.user || !this.userData) {
-      throw new Error("No user authenticated.");
-    }
-
-    const token = await this.user.getIdToken();
-    const response = await fetch(`${this.apiBaseUrl}/api/loan`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({ action, amount })
-    });
-
-    const result = await response.json();
-    if (!response.ok) {
-      throw new Error(result.error || 'Loan transaction failed');
-    }
-
-    return result;
-  }
-
-  /**
-   * Take out a Cinnabank loan with a 30% interest rate and a 10-minute deadline.
-   * @param {number} amount - Loan principal (between ₱500 and ₱50,000)
-   * @returns {Promise<object>} Response details from Cinnabank serverless function
-   */
-  async takeLoan(amount) {
-    return this._handleLoan('take', amount);
-  }
-
-  /**
-   * Repay an active Cinnabank loan.
-   * @param {number} amount - Repayment amount
-   * @returns {Promise<object>} Response details from Cinnabank serverless function
-   */
-  async payLoan(amount) {
-    return this._handleLoan('pay', amount);
-  }
-
-  /**
-   * Play a casino game using Cinnabank funds.
-   * @param {string} game - Game name: 'slots', 'coin', 'dice', or 'roulette'
-   * @param {number} bet - Bet amount
-   * @param {string} [choice] - Choice parameters for the game ('heads'/'tails' for coin, etc.)
-   * @returns {Promise<object>} Game response details including winnings and new balance
-   */
-  async playGame(game, bet, choice) {
-    if (!this.user || !this.userData) {
-      throw new Error("No user authenticated.");
-    }
-
-    const token = await this.user.getIdToken();
-    const response = await fetch(`${this.apiBaseUrl}/api/play`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({ game, bet, choice })
-    });
-
-    const result = await response.json();
-    if (!response.ok) {
-      throw new Error(result.error || 'Game failed');
-    }
-
-    return result;
-  }
-
-  /**
-   * Purchase a custom card skin from the Cinnabank catalog.
-   * @param {string} skinId - ID of the skin to purchase (e.g., 'ba-arona')
-   * @returns {Promise<object>} Purchase response details
-   */
-  async purchaseSkin(skinId) {
-    if (!this.user || !this.userData) {
-      throw new Error("No user authenticated.");
-    }
-
-    const token = await this.user.getIdToken();
-    const response = await fetch(`${this.apiBaseUrl}/api/store`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({ skinId })
-    });
-
-    const result = await response.json();
-    if (!response.ok) {
-      throw new Error(result.error || 'Purchase failed');
-    }
-
-    return result;
-  }
-
-  /**
-   * Log out the current user session.
-   */
   async logout() {
-    await signOut(auth);
+    await signOut(this._auth);
     this.user = null;
     this.userData = null;
     this.isNewUser = false;
   }
+
+  // ── Payments & money (all server-authoritative) ───────────────────────
+
+  /**
+   * Transfer money to another CinnaPay user via POST /api/transfer.
+   * The server checks funds and moves both balances in one transaction;
+   * this.userData is refreshed from Firestore afterwards. Any extra fields
+   * in `options` (chatId, requestId, linkId...) are passed through — when
+   * present, the server also settles that request/link in the same
+   * transaction (clients may not write those docs anymore).
+   * @returns {Promise<object>} server response ({ success, message })
+   */
+  async processPayment(receiverUid, amount, note = "", options = {}) {
+    if (!this.user) throw new Error("No user authenticated.");
+    if (typeof amount !== "number" || !Number.isFinite(amount) || amount <= 0) {
+      throw new Error("Amount must be a positive number.");
+    }
+    const result = await this._api("/api/transfer", { receiverUid, amount, note, ...options });
+    await this.refreshProfile().catch(() => {});
+    return result;
+  }
+
+  /**
+   * Take a loan (30% interest; ₱500–₱50,000) or repay one, via POST /api/loan.
+   * @param {"take"|"pay"} action
+   */
+  async _handleLoan(action, amount) {
+    const result = await this._api("/api/loan", { action, amount });
+    await this.refreshProfile().catch(() => {});
+    return result;
+  }
+
+  async takeLoan(amount) {
+    return this._handleLoan("take", amount);
+  }
+
+  async payLoan(amount) {
+    return this._handleLoan("pay", amount);
+  }
+
+  /**
+   * Play a server-authoritative casino game via POST /api/play.
+   * `extra` is passed through for game-specific options the server accepts
+   * (count for batch rolls, risk/rows for plinko, target for limbo, picks
+   * for keno...). The server rolls and settles; results come back in the
+   * response and this.userData is refreshed.
+   */
+  async playGame(game, bet, choice, extra = {}) {
+    const result = await this._api("/api/play", { game, bet, choice, ...extra });
+    await this.refreshProfile().catch(() => {});
+    return result;
+  }
+
+  /**
+   * Buy a card skin via POST /api/store (server applies VAT + service fee
+   * and checks ownership/balance).
+   */
+  async purchaseSkin(skinId) {
+    const result = await this._api("/api/store", { skinId });
+    await this.refreshProfile().catch(() => {});
+    return result;
+  }
 }
+
+// Forward-compatible alias — the class was historically named CinnaBank and
+// partner code imports that name; new code may use CinnaPay.
+export const CinnaPay = CinnaBank;

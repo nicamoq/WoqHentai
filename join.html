@@ -704,7 +704,7 @@
 
           <div class="perks-unlock" id="cb-perks-unlock"></div>
           <div class="success-btn-row" style="grid-template-columns:1fr;">
-            <a class="btn-proceed" href="https://cinnabank.vercel.app/" target="_blank">Open Cinnabank →</a>
+            <a class="btn-proceed" href="https://cinnapay.com/" target="_blank">Open Cinnabank →</a>
           </div>
         </div>
 
@@ -714,7 +714,7 @@
 
   <div class="footer">
     Secured by Cinnabank · instant payments<br>
-    <a href="https://cinnabank.web.app">Sign up free → get ₱1,000 + a free virtual debit card</a>
+    <a href="https://cinnapay.com">Sign up free → get ₱1,000 + a free virtual debit card</a>
     <br>
     <div class="cb-badge">
       <div class="cb-badge-dot"></div>
@@ -740,6 +740,12 @@
   let cbUser     = null;  // Firebase auth user
   let cbUserData = null;  // Firestore doc data
   let isNewUser  = false;
+  // The auth listener fires on EVERY profile snapshot (presence, balance...).
+  // Without these guards, the ₱1 deduction's own balance change re-showed the
+  // confirm screen on top of the success view, and hitting "← Back" was undone
+  // by the next snapshot.
+  let paymentDone      = false; // stays true once the success view is shown
+  let confirmDismissed = false; // user pressed Back — don't auto re-show
 
   window.switchAuthMode = function(mode) {
     const isLogin = mode === 'login';
@@ -813,12 +819,14 @@
   // CINNABANK AUTH FLOW
   // ─────────────────────────────────────────────────────────────────────────────
 
-  // If user is already signed in to Cinnabank, skip to confirm screen
+  // If user is already signed in to Cinnabank, skip to confirm screen —
+  // but only when the flow hasn't finished or been dismissed (see above).
   cb.onAuthStateChanged((user, userData) => {
     if (!user || !userData) return;
     cbUser     = user;
     cbUserData = userData;
     isNewUser  = cb.isNewUser;
+    if (paymentDone || confirmDismissed) return;
     showConfirmScreen(false);
   });
 
@@ -877,6 +885,7 @@
   }
 
   window.cancelConfirm = function() {
+    confirmDismissed = true;
     document.getElementById('cb-confirm-view').classList.remove('show');
     document.getElementById('cb-auth-view').style.display = '';
   };
@@ -906,6 +915,7 @@
       cbUserData = cb.userData;
 
       loadEl.classList.remove('show');
+      paymentDone = true;
       document.getElementById('cb-confirm-view').classList.remove('show');
 
       // Welcome message

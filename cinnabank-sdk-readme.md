@@ -1,206 +1,136 @@
-# Cinnabank client-side SDK Documentation
+# CinnaBank / CinnaPay Client SDK v2
 
-The Cinnabank client-side SDK simplifies the integration of the Cinnabank economy (login, signup, provisioning introductory funds, and processing payments/transfers) into merchant or mock websites. 
+Small browser SDK for partner sites (e.g. WoqHentai at woq.js.org) to sign
+users in with their CinnaPay account and charge them in simulated pesos.
+All money movement is server-authoritative: the SDK authenticates with
+Firebase Auth and calls the CinnaPay API (`https://cinnapay.com/api/*`)
+with the user's ID token. Balances are never computed or trusted client-side.
 
-Instead of writing raw Firebase configuration, importing separate auth and firestore modules, and manually generating card details or accounting logs, you can import this utility to handle the entire Cinnabank integration with a few function calls.
+## v2 migration notes (breaking)
 
----
+- **Default API base changed:** `https://cinnabank.vercel.app` →
+  `https://cinnapay.com`. The old host now 308-redirects, and browsers refuse
+  to follow redirects on CORS preflights carrying `Authorization` — v1
+  payments failed with CORS errors while login (direct-to-Firebase) kept
+  working. Passing the old URL in config is auto-remapped with a console
+  warning; update your config anyway.
+- **`signup()` is now server-provisioned.** Firestore rules deny client
+  writes to `users/{uid}` and `transactions`. v2 creates the Firebase Auth
+  user, then calls `POST /api/account?action=provision`; the server creates
+  the profile, the private card doc, and the ₱1,000 welcome bonus.
+- **Interrupted signups are repairable:** `signup()` rejecting with
+  `err.code === "provision-failed"`, or `login()` rejecting with
+  `err.code === "profile-missing"`, leaves `sdk.user` signed in — call
+  `completeSignup(name)` to finish. Provisioning is idempotent (the bonus
+  is granted at most once).
+- **Removed:** chat/messaging helpers, money requests, and payment-link
+  helpers. Those docs are server-only now; the transfer endpoint settles a
+  `chatId`/`requestId`/`linkId` passed via `processPayment` options in the
+  same transaction. There is no supported client-side `markRequestPaid`.
 
-## 🚀 Getting Started
+## Installation
 
-### 1. Import and Initialize
-
-The SDK is written as an ES module. You can import the `CinnaBank` class directly from the root `cinnabank-sdk.js` file:
+ES module, imports Firebase from the CDN. Copy `cinnabank-sdk.js` next to
+your page and import it:
 
 ```javascript
-import { CinnaBank } from '/cinnabank-sdk.js'; // Use appropriate relative path (e.g. '../../cinnabank-sdk.js' in subfolders)
+import { CinnaBank } from './cinnabank-sdk.js'; // or { CinnaPay } (alias)
 
-// Default initialization (points to production API)
-const cinnabank = new CinnaBank();
-
-// Local development initialization (points to local dev backend)
-// const cinnabank = new CinnaBank({ apiBaseUrl: 'http://localhost:3000' });
+const cb = new CinnaBank();
+// same-origin (hosted on cinnapay.com):  new CinnaBank({ apiBaseUrl: '' })
+// local dev:                              new CinnaBank({ apiBaseUrl: 'http://localhost:3000' })
 ```
 
----
+State you can read anytime: `cb.user` (Firebase user | null),
+`cb.userData` (profile doc | null), `cb.isNewUser` (true right after
+`signup()`/`completeSignup()` created the profile), `cb.apiBaseUrl`.
 
-## 🔑 Core API Methods
+Your origin must be in the server CORS allowlist (`shared/firebase-admin.js`:
+woq.js.org, nicamoq.github.io, cinnapay.com, www.cinnapay.com, localhost dev
+ports, plus `EXTRA_CORS_ORIGINS` env). CORS is not the security boundary —
+every API call still needs a valid Firebase ID token — but preflights from
+unlisted origins are rejected.
 
-### `cinnabank.onAuthStateChanged(callback)`
-Listens for changes to the user's authentication state and subscribes to their corresponding Cinnabank profile document in Cloud Firestore in real-time. If the profile's balance or fields change on the database, this callback will fire automatically with the updated data.
-* **Arguments:** 
-  - `callback(user, userData)`: A function that runs whenever the auth state changes or database profile changes.
-    - `user`: The Firebase Auth user object (or `null` if logged out).
-    - `userData`: The Cinnabank user document data (balance, account name, account number, card numbers) from Firestore (or `null` if logged out).
-* **Returns:** `unsubscribe` function to clean up the listeners.
+## API
 
-### `cinnabank.login(email, password)`
-Authenticates an existing Cinnabank user using their credentials.
-* **Arguments:** `email` (string), `password` (string).
-* **Returns:** `Promise<{ user, userData }>`
-* **Throws:** An error if the credentials are invalid or if account database records do not exist.
+### `cb.onAuthStateChanged((user, userData) => {})` → unsubscribe
 
-### `cinnabank.signup(name, email, password)`
-Creates a new Cinnabank user, automatically assigns a 10-digit account number, constructs a mock 16-digit debit card with expiry/CVV, writes the user document to Firestore, and registers a `₱1,000` welcome credit transaction.
-* **Arguments:** `name` (string, must fit `/^[a-zA-Z]+(?: [a-zA-Z]+)?$/`), `email` (string), `password` (string).
-* **Returns:** `Promise<{ user, userData }>`
-* **Throws:** An error if the display name fails validation, or if the email is already in use.
+Fires on sign-in/out and on every profile-doc change. `userData` is the
+`users/{uid}` doc: `{ uid, name, balance, accountNumber, createdAt, ... }`.
+Email and card details live in the owner-only `users/{uid}/private/profile`
+doc and are **not** in `userData`.
 
-### `cinnabank.processPayment(receiverUid, amount, note, options)`
-Invokes the Cinnabank serverless backend `/api/transfer` to execute an atomic, double-spend resistant transfer.
-* **Arguments:** 
-  - `receiverUid` (string): The Cinnabank user UID of the merchant/recipient.
-  - `amount` (number): The payment amount in Pesos (₱).
-  - `note` (string): Transaction description (e.g. `"Dispensed: 🧸 Toy Plushie"`).
-  - `options` (object, optional): Optional parameters:
-    - `chatId` (string): The ID of the chat if resolving a payment request.
-    - `requestId` (string): The ID of the message request in the chat.
-    - `linkId` (string): The ID of the payment link/QR code.
-* **Returns:** `Promise<object>` (The JSON response from the serverless API)
-* **Throws:** An error if there are insufficient funds or if the API call fails.
-* **Side-effects:** Deducts the paid amount from `cinnabank.userData.balance` locally upon success.
+### `cb.login(email, password)` → `Promise<{ user, userData }>`
 
-### `cinnabank.takeLoan(amount)`
-Takes out a Cinnabank loan with a 30% interest rate and a 10-minute repayment deadline.
-* **Arguments:** `amount` (number): The loan principal (must be between ₱500 and ₱50,000).
-* **Returns:** `Promise<object>` (The JSON response from the serverless API)
+### `cb.signup(name, email, password)` → `Promise<{ user, userData }>`
 
-### `cinnabank.payLoan(amount)`
-Repays a portion or all of an active Cinnabank loan.
-* **Arguments:** `amount` (number): The repayment amount.
-* **Returns:** `Promise<object>` (The JSON response from the serverless API)
+Name must match `/^[a-zA-Z]+(?: [a-zA-Z]+)?$/`. Grants the ₱1,000 welcome
+bonus server-side. See migration notes for `provision-failed` recovery.
 
-### `cinnabank.playGame(game, bet, choice)`
-Plays a secure, server-authoritative casino game using Cinnabank funds.
-* **Arguments:**
-  - `game` (string): The game name (`'slots'`, `'coin'`, `'dice'`, or `'roulette'`).
-  - `bet` (number): The amount of money to bet.
-  - `choice` (string, optional): The choice parameter:
-    - For `'coin'`: `'heads'` or `'tails'`.
-    - For `'dice'`: `'higher'`, `'lower'`, or `'equal'`.
-    - For `'roulette'`: `'red'`, `'black'`, `'green'`, `'even'`, `'odd'`, etc.
-* **Returns:** `Promise<object>` (The JSON response containing game results, multiplier, winnings, garnished loan repayment amounts, and `newBalance`).
+### `cb.completeSignup(name)` → `Promise<{ user, userData }>`
 
-### `cinnabank.purchaseSkin(skinId)`
-Purchases a card cosmetic skin from the Cinnabank Store catalog (applies 12% VAT and 1% service fee automatically).
-* **Arguments:** `skinId` (string): The ID of the skin to buy (e.g. `'ba-arona'`, `'midnight-spice'`).
-* **Returns:** `Promise<object>` (The JSON response from the serverless API)
+Finishes a signup whose profile was never provisioned. Requires a signed-in
+user (i.e. after `login()` rejected with `profile-missing`).
 
-### `cinnabank.logout()`
-Signs out the current session and clears cached SDK states.
-* **Returns:** `Promise<void>`
+### `cb.logout()`
 
----
+### `cb.refreshProfile()` → `Promise<userData>`
 
-## 💡 SDK State Properties
-You can read the current state directly from the SDK instance at any time:
-* `cinnabank.user`: Current Firebase user object (or `null`).
-* `cinnabank.userData`: Current Firestore database document (or `null`).
-* `cinnabank.isNewUser`: `true` if the user was newly created in this session, `false` otherwise (useful for displaying welcome banners).
+Re-reads the profile doc. (Money methods call this for you after success.)
 
----
+### `cb.processPayment(receiverUid, amount, note, options?)` → `Promise<object>`
 
-## 📝 Complete Integration Example
+Server-authoritative transfer (`POST /api/transfer`). Throws the server's
+error (e.g. `"Insufficient funds"`, `"Amount must ..."`) with `err.status`.
+`options` fields (`chatId`, `requestId`, `linkId`) pass through; the server
+settles the request/link atomically. No local balance pre-check — a stale
+cached balance used to false-block valid payments.
 
-Below is a complete, minimal example showing how a merchant site wires up the Cinnabank SDK.
+### `cb.takeLoan(amount)` / `cb.payLoan(amount)`
 
-```html
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <title>Fillet Fish Shop</title>
-</head>
-<body>
-  <h1>Order Fillet Fish (₱150.00)</h1>
+`POST /api/loan`. Take: ₱500–₱50,000, 30% interest. Pay: repays up to the
+outstanding amount.
 
-  <!-- Auth UI -->
-  <div id="auth-panel">
-    <h3>Sign in to Pay</h3>
-    <input type="email" id="email" placeholder="you@example.com"><br>
-    <input type="password" id="password" placeholder="••••••••"><br>
-    <button id="login-btn">Login &amp; Pay</button>
-    <button id="signup-btn">Create Cinnabank Account &amp; Pay</button>
-  </div>
+### `cb.playGame(game, bet, choice, extra?)`
 
-  <!-- Confirm Payment UI -->
-  <div id="payment-panel" style="display:none;">
-    <p>Logged in as: <strong id="user-name"></strong></p>
-    <p>Balance: <strong id="user-balance"></strong></p>
-    <button id="pay-btn">Confirm Payment (₱150.00)</button>
-    <button id="logout-btn">Log out</button>
-  </div>
+`POST /api/play` — games: `slots`, `coin`, `dice`, `roulette`, `plinko`,
+`limbo`, `keno`, `wheel`. `extra` carries game options (`count`, `risk`,
+`rows`, `target`, `picks`...). The server rolls and settles.
 
-  <div id="status-msg" style="color: red;"></div>
+### `cb.purchaseSkin(skinId)`
 
-  <script type="module">
-    import { CinnaBank } from '../../cinnabank-sdk.js';
+`POST /api/store` — server applies VAT + service fee, checks ownership.
 
-    const cinnabank = new CinnaBank();
-    const MERCHANT_UID = "iBEn6h3QCDRBTZdUhR8LxPWl1vM2"; // Replace with your actual merchant UID
-    const FISH_PRICE = 150;
+## Errors
 
-    // 1. Sync authentication and user data
-    cinnabank.onAuthStateChanged((user, userData) => {
-      if (user && userData) {
-        document.getElementById('auth-panel').style.display = 'none';
-        document.getElementById('payment-panel').style.display = 'block';
-        document.getElementById('user-name').textContent = userData.name;
-        document.getElementById('user-balance').textContent = `₱${userData.balance.toFixed(2)}`;
-      } else {
-        document.getElementById('auth-panel').style.display = 'block';
-        document.getElementById('payment-panel').style.display = 'none';
-      }
-    });
+All API errors reject with `Error` carrying the server's `error` message
+and `err.status` (HTTP code). Network/CORS failures reject with a message
+naming the API path, base URL, and your origin. Signup-recovery failures
+add `err.code`: `"provision-failed"` / `"profile-missing"`.
 
-    // 2. Handle Login
-    document.getElementById('login-btn').addEventListener('click', async () => {
-      const email = document.getElementById('email').value.trim();
-      const password = document.getElementById('password').value;
-      try {
-        await cinnabank.login(email, password);
-      } catch (err) {
-        showError(err.message);
-      }
-    });
+## Example (the WoqHentai ₱1 entry fee)
 
-    // 3. Handle Signup
-    document.getElementById('signup-btn').addEventListener('click', async () => {
-      const email = document.getElementById('email').value.trim();
-      const password = document.getElementById('password').value;
-      const name = prompt("Enter your full name for Cinnabank registration:");
-      try {
-        await cinnabank.signup(name, email, password);
-      } catch (err) {
-        showError(err.message);
-      }
-    });
+```javascript
+import { CinnaBank } from './cinnabank-sdk.js';
 
-    // 4. Handle Confirm Payment
-    document.getElementById('pay-btn').addEventListener('click', async () => {
-      const btn = document.getElementById('pay-btn');
-      btn.disabled = true;
-      try {
-        await cinnabank.processPayment(
-          MERCHANT_UID,
-          FISH_PRICE,
-          "Purchase: 1x Fillet Fish Meal"
-        );
-        alert(`Payment successful! ${cinnabank.isNewUser ? 'Welcome bonus applied!' : ''}`);
-      } catch (err) {
-        showError(err.message);
-      } finally {
-        btn.disabled = false;
-      }
-    });
+const cb = new CinnaBank();
+const WOKU_UID = '…'; // merchant/receiver CinnaPay UID
+const FEE = 1;
 
-    // 5. Handle Logout
-    document.getElementById('logout-btn').addEventListener('click', () => cinnabank.logout());
+cb.onAuthStateChanged((user, userData) => {
+  if (user && userData) showConfirm(userData.balance); // already signed in
+});
 
-    function showError(msg) {
-      document.getElementById('status-msg').textContent = msg;
-    }
-  </script>
-</body>
-</html>
+// Sign in & pay:
+const { userData } = await cb.login(email, password);
+await cb.processPayment(WOKU_UID, FEE, 'Welcome to ヲク. Here is your link to join: https://t.me/woqlinks');
+// cb.userData.balance is now refreshed from the server.
+
+// New user:
+await cb.signup(name, email, password);        // server-provisioned, ₱1,000 bonus
+await cb.processPayment(WOKU_UID, FEE, '…');
 ```
+
+Note the delivery trick: the Telegram link rides in the transfer `note`,
+so it lands in the payer's CinnaPay transaction history — the success
+screen tells the user to look there.
