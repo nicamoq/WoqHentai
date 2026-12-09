@@ -72,6 +72,10 @@ bonus server-side. See migration notes for `provision-failed` recovery.
 Finishes a signup whose profile was never provisioned. Requires a signed-in
 user (i.e. after `login()` rejected with `profile-missing`).
 
+### `cb.resetPassword(email)` → `Promise<true>`
+
+Sends a Firebase password-reset email. Throws if no email is given.
+
 ### `cb.logout()`
 
 ### `cb.refreshProfile()` → `Promise<userData>`

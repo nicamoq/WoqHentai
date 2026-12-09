@@ -21,7 +21,7 @@
 
 import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/12.14.0/firebase-app.js";
 import { getFirestore, doc, getDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/12.14.0/firebase-firestore.js";
-import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/12.14.0/firebase-auth.js";
+import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/12.14.0/firebase-auth.js";
 
 const DEFAULT_FIREBASE_CONFIG = {
   apiKey:            "AIzaSyCRLhAHtcKU54-utFf_LWUFD2cBO5_Cok4",
@@ -259,6 +259,14 @@ export class CinnaBank {
     this.isNewUser = result.provisioned !== false;
     await this.refreshProfile();
     return { user: this.user, userData: this.userData };
+  }
+
+  /** Send a password-reset email for an existing account. */
+  async resetPassword(email) {
+    const to = String(email || "").trim();
+    if (!to) throw new Error("Enter your email address first.");
+    await sendPasswordResetEmail(this._auth, to);
+    return true;
   }
 
   async logout() {
