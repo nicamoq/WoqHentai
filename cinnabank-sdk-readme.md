@@ -84,6 +84,30 @@ fallback: the authorize page redirects back to
 load and call this. Rejects with `err.code === 'profile-missing'` for
 interrupted signups (see `completeSignup`).
 
+### `cb.openAuthorizePopup(options)` → `Promise<{ customToken, isNewUser }>`
+
+Opens `<authBase>/authorize` as a popup; the user signs in and consents
+**on cinnapay.com**, then this resolves with the custom token (pipe it
+into `loginWithCustomToken`). Options: `label`, `returnTo` (default
+`location.origin`), `returnPath` (full-tab redirect target path,
+default server-side `/join.html`), `amount`/`payee`/`purpose` (turns
+consent into the payment confirmation), `authBaseUrl`, `timeoutMs`.
+Rejects with `err.code`: `"cancelled"`, `"popup-closed"`, `"timeout"`.
+If the popup is blocked it navigates the current tab to the authorize
+page instead — see `consumeAuthorizeFragment` for the return trip.
+
+```javascript
+const { customToken } = await cb.openAuthorizePopup({
+  label: 'MyApp', amount: 1, payee: 'Woku', purpose: 'MyApp entry fee',
+});
+await cb.loginWithCustomToken(customToken);
+```
+
+### `cb.consumeAuthorizeFragment()` → `{ customToken, isNewUser } | { error } | null`
+
+Call once on page load. Parses (and clears) an authorize full-tab
+return fragment — `#cp_token=…` or `#cp_error=cancelled`.
+
 ### `cb.resetPassword(email)` → `Promise<true>`
 
 Sends a Firebase password-reset email. Throws if no email is given.

@@ -261,6 +261,111 @@ export class CinnaBank {
   }
 
   /**
+   * Open the CinnaPay authorize popup (`<authBase>/authorize`) and resolve
+   * with `{ customToken, isNewUser }` once the user signs in + consents
+   * there. Pipe the token into loginWithCustomToken(). Rejects with
+   * err.code "cancelled" (user cancelled), "popup-closed", or "timeout".
+   * If the popup is blocked, this navigates the current tab to the
+   * authorize page instead (full-tab fallback) — the token then returns
+   * via consumeAuthorizeFragment() after the redirect back.
+   *
+   * @param {object} [options]
+   * @param {string} [options.label] - Your app's display name on the consent screen.
+   * @param {string} [options.returnTo] - Origin to return to (default: location.origin).
+   * @param {string} [options.returnPath] - Path on returnTo for the full-tab
+   *   redirect (default: "/join.html" on the authorize page).
+   * @param {number|string} [options.amount] - Payment shown on the consent
+   *   screen ("Pay ₱X & continue") — the one-confirmation flow.
+   * @param {string} [options.payee] - Payment recipient display name.
+   * @param {string} [options.purpose] - Payment purpose line for consent.
+   * @param {string} [options.authBaseUrl] - Authorize origin (default: this.apiBaseUrl).
+   * @param {number} [options.timeoutMs] - Overall wait bound (default 5 min).
+   * @returns {Promise<{customToken: string, isNewUser: boolean}>}
+   */
+  openAuthorizePopup(options = {}) {
+    const authBase = normalizeApiBaseUrl(
+      options.authBaseUrl ?? (this.apiBaseUrl || location.origin)
+    );
+    let authOrigin = authBase;
+    try { authOrigin = new URL(authBase).origin; } catch { /* keep as-is */ }
+
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    const state = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+    const qs = new URLSearchParams({
+      return_to: options.returnTo || location.origin,
+      label: options.label || "this app",
+      state,
+    });
+    if (options.returnPath) qs.set("return_path", options.returnPath);
+    if (options.amount != null) qs.set("amount", String(options.amount));
+    if (options.payee) qs.set("payee", options.payee);
+    if (options.purpose) qs.set("purpose", options.purpose);
+    const url = `${authBase}/authorize?${qs.toString()}`;
+
+    return new Promise((resolve, reject) => {
+      const popup = window.open(url, "cinnapay-authorize", "popup=yes,width=520,height=680");
+      if (!popup) {
+        // Popup blocked: full-tab fallback. The authorize page redirects
+        // back with the result in the fragment (consumeAuthorizeFragment).
+        window.location.href = url;
+        return;
+      }
+      const cleanup = () => {
+        window.removeEventListener("message", onMessage);
+        clearInterval(poll);
+        clearTimeout(timer);
+      };
+      const onMessage = (event) => {
+        if (event.origin !== authOrigin) return;
+        const data = event.data || {};
+        if (data.type !== "cinnapay:auth" && data.type !== "cinnapay:auth-cancelled") return;
+        if (data.state !== state) return;
+        cleanup();
+        if (data.type === "cinnapay:auth-cancelled") {
+          const err = new Error("Authorization cancelled.");
+          err.code = "cancelled";
+          reject(err);
+        } else {
+          resolve({ customToken: data.customToken, isNewUser: !!data.isNewUser });
+        }
+      };
+      window.addEventListener("message", onMessage);
+      const poll = setInterval(() => {
+        if (popup.closed) {
+          cleanup();
+          const err = new Error("The CinnaPay window was closed before finishing.");
+          err.code = "popup-closed";
+          reject(err);
+        }
+      }, 500);
+      const timer = setTimeout(() => {
+        cleanup();
+        const err = new Error("Authorization timed out — check your connection and try again.");
+        err.code = "timeout";
+        reject(err);
+      }, options.timeoutMs ?? 300000);
+    });
+  }
+
+  /**
+   * Consume a full-tab authorize return: reads `#cp_token=…` /
+   * `#cp_error=cancelled` from the URL fragment (written by the authorize
+   * page's redirect fallback), clears it from the address bar, and returns
+   * `{ customToken, isNewUser }`, `{ error }`, or null when the fragment
+   * isn't an authorize return. Call once on page load.
+   */
+  consumeAuthorizeFragment() {
+    if (!location.hash || !location.hash.includes("cp_")) return null;
+    const params = new URLSearchParams(location.hash.slice(1));
+    history.replaceState(null, "", location.pathname + location.search);
+    if (params.get("cp_error")) return { error: params.get("cp_error") };
+    const token = params.get("cp_token");
+    return token ? { customToken: token, isNewUser: params.get("cp_new") === "1" } : null;
+  }
+
+  /**
    * Create a CinnaPay account: Firebase Auth signup, then server-side
    * provisioning (₱1,000 welcome bonus, account/card numbers generated by
    * the server — clients can no longer write the profile doc directly).

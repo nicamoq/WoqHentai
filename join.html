@@ -729,25 +729,8 @@
   let paymentDone      = false; // stays true once the success view is shown
 
   // ── Sign-in flow: OAuth-style popup on cinnapay.com ───────────────────
-  // The user signs in + consents on cinnapay.com; a custom token comes back
-  // via postMessage (popup) or URL fragment (full-tab fallback).
-  const AUTH_BASE = (location.hostname === 'localhost' || location.hostname === '127.0.0.1')
-    ? 'http://localhost:5173'
-    : 'https://cinnapay.com';
-  let authState = null;
-  let popupWin = null;
-  let popupPoll = null;
-
-  function makeAuthState() {
-    const bytes = new Uint8Array(16);
-    crypto.getRandomValues(bytes);
-    return [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
-  }
-
-  function stopPopupPoll() {
-    if (popupPoll) { clearInterval(popupPoll); popupPoll = null; }
-  }
-
+  // The user signs in + consents on cinnapay.com; the SDK owns the popup
+  // plumbing (cb.openAuthorizePopup / cb.consumeAuthorizeFragment).
   function setAuthLoadingText(text) {
     const el = document.getElementById('cb-auth-loading');
     if (el) el.innerHTML = text + '<span class="dots"><span>.</span><span>.</span><span>.</span></span>';
@@ -779,66 +762,36 @@
     }
   }
 
-  window.continueWithCinnaPay = function() {
+  window.continueWithCinnaPay = async function() {
     // Already signed in on this origin (returning user): the consent on
     // cinnapay.com already happened, so this click pays directly.
     if (cbUser && cbUserData) { payEntryFee(); return; }
-    authState = makeAuthState();
-    const url = AUTH_BASE + '/authorize?return_to=' + encodeURIComponent(location.origin)
-      + '&label=' + encodeURIComponent('WoqHentai')
-      + '&amount=' + encodeURIComponent(FEE)
-      + '&payee=' + encodeURIComponent('Woku')
-      + '&purpose=' + encodeURIComponent('WoqHentai entry fee — invite link delivered in your transaction note after payment')
-      + '&state=' + encodeURIComponent(authState);
     setLoading('cb-continue-btn', 'cb-auth-loading', 'cb-auth-error', true);
-    popupWin = window.open(url, 'cinnapay-authorize', 'popup=yes,width=520,height=680');
-    if (!popupWin) {
-      // Popup blocked — run the authorize page full-tab instead; it
-      // redirects back here with the result in the URL fragment.
-      window.location.href = url;
-      return;
+    setAuthLoadingText('Opening cinnapay.com');
+    try {
+      const { customToken, isNewUser: fresh } = await cb.openAuthorizePopup({
+        label: 'WoqHentai',
+        amount: FEE,
+        payee: 'Woku',
+        purpose: 'WoqHentai entry fee — invite link delivered in your transaction note after payment',
+      });
+      await finishAuth(customToken, fresh);
+    } catch(e) {
+      setLoading('cb-continue-btn', 'cb-auth-loading', 'cb-auth-error', false);
+      const msg = e.code === 'cancelled' ? 'Authorization cancelled.'
+        : e.code === 'popup-closed' ? 'The CinnaPay window was closed before finishing. Try again.'
+        : (e.message || 'Sign-in failed. Please try again.');
+      showError('cb-auth-error', msg);
     }
-    stopPopupPoll();
-    popupPoll = setInterval(() => {
-      if (popupWin && popupWin.closed) {
-        stopPopupPoll();
-        setLoading('cb-continue-btn', 'cb-auth-loading', 'cb-auth-error', false);
-        showError('cb-auth-error', 'The CinnaPay window was closed before finishing. Try again.');
-      }
-    }, 500);
   };
 
-  window.addEventListener('message', async (event) => {
-    if (event.origin !== AUTH_BASE) return;
-    const data = event.data || {};
-    if (data.type !== 'cinnapay:auth' && data.type !== 'cinnapay:auth-cancelled') return;
-    if (!authState || data.state !== authState) return;
-    authState = null;
-    stopPopupPoll();
-    if (data.type === 'cinnapay:auth-cancelled') {
-      setLoading('cb-continue-btn', 'cb-auth-loading', 'cb-auth-error', false);
-      showError('cb-auth-error', 'Authorization cancelled.');
-      return;
-    }
-    await finishAuth(data.customToken, data.isNewUser);
-  });
-
-  // Full-tab return: cinnapay.com/authorize redirects back here with the
-  // result in the fragment (#cp_token=... or #cp_error=cancelled).
-  (function consumeAuthFragment() {
-    if (!location.hash || !location.hash.includes('cp_')) return;
-    const params = new URLSearchParams(location.hash.slice(1));
-    const token = params.get('cp_token');
-    const err = params.get('cp_error');
-    const returnedState = params.get('cp_state');
-    history.replaceState(null, '', location.pathname + location.search);
-    if (err === 'cancelled') {
-      showError('cb-auth-error', 'Authorization cancelled.');
-    } else if (token) {
-      authState = returnedState;
-      finishAuth(token, params.get('cp_new') === '1');
-    }
-  })();
+  // Full-tab return (popup blocked / mobile): the token comes back in the fragment.
+  const authFragment = cb.consumeAuthorizeFragment();
+  if (authFragment?.error) {
+    showError('cb-auth-error', 'Authorization cancelled.');
+  } else if (authFragment?.customToken) {
+    finishAuth(authFragment.customToken, authFragment.isNewUser);
+  }
 
   // ── Toast ────────────────────────────────────────────────────────────────────
   function toast(msg, type = '') {
