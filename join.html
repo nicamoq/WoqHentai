@@ -357,6 +357,44 @@
     }
     .success-view.show { display: flex; animation: fadeIn 0.4s ease; }
 
+    /* Invite link (post-payment success) */
+    .invite-box {
+      width: 100%;
+      background: var(--surface);
+      border: 1px solid var(--border2);
+      border-radius: 12px;
+      padding: 14px 16px;
+      margin: 18px 0 20px;
+      text-align: left;
+    }
+    .invite-label {
+      font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--white2); margin-bottom: 8px;
+    }
+    .invite-row { display: flex; gap: 8px; align-items: center; }
+    .invite-link {
+      flex: 1; min-width: 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 14px; color: var(--gold);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .invite-copy {
+      background: var(--cinna); color: #fff;
+      border: none; border-radius: 8px;
+      padding: 8px 14px;
+      font-family: 'DM Sans', sans-serif;
+      font-size: 12px; font-weight: 700;
+      cursor: pointer; flex-shrink: 0;
+      transition: background 0.2s;
+    }
+    .invite-copy:hover { background: #a94f1e; }
+    .invite-open {
+      display: inline-block; margin-top: 10px;
+      font-size: 12px; font-weight: 600;
+      color: var(--cinna); text-decoration: none;
+    }
+    .invite-open:hover { text-decoration: underline; }
+
     .success-ring {
       width: 76px; height: 76px;
       border-radius: 50%;
@@ -617,24 +655,6 @@
           <div class="form-hint">Secure sign-in on cinnapay.com · you'll confirm the ₱1.00 on the next screen</div>
         </div>
 
-        <!-- Confirm screen (logged-in user confirms ₱1 deduction) -->
-        <div class="confirm-view" id="cb-confirm-view">
-          <div class="confirm-avatar" id="confirm-avatar">?</div>
-          <div class="confirm-greeting">Paying as</div>
-          <div class="confirm-name" id="confirm-name">—</div>
-          <div class="confirm-bank">CinnaPay account</div>
-          <div class="confirm-amount-box">
-            <div class="confirm-amount-label">Entry fee</div>
-            <div class="confirm-amount-value">₱1.00</div>
-          </div>
-          <div class="status-msg error" id="cb-confirm-error" style="width:100%;margin-bottom:12px;margin-top:0;"></div>
-          <button class="btn-confirm" id="cb-confirm-btn" onclick="confirmCbPayment()">Confirm &amp; unlock access</button>
-          <div class="status-msg info" id="cb-confirm-loading" style="width:100%;text-align:center;margin-top:8px;">
-            Processing<span class="dots"><span>.</span><span>.</span><span>.</span></span>
-          </div>
-          <button class="btn-back-link" onclick="cancelConfirm()" style="margin-top:14px;">← Back</button>
-        </div>
-
         <!-- Success view (CinnaPay tab) -->
         <div class="success-view" id="cb-success-view">
           <div class="success-ring">
@@ -643,7 +663,16 @@
             </svg>
           </div>
           <div class="success-title">いらっしゃい！</div>
-          <div class="success-sub" id="cb-success-sub">Welcome to ヲク.<br><br>🔗 The group link is in your <strong>CinnaPay transaction history</strong>.<br>Open CinnaPay now to see it.</div>
+          <div class="success-sub" id="cb-success-sub">Welcome to ヲク.<br><br>Your invite link is below — it was also saved in your <strong>CinnaPay transaction history</strong>.</div>
+
+          <div class="invite-box">
+            <div class="invite-label">🔗 Your Telegram invite link</div>
+            <div class="invite-row">
+              <code class="invite-link" id="invite-link">https://t.me/woqlinks</code>
+              <button type="button" class="invite-copy" id="copy-invite-btn" onclick="copyInviteLink()">Copy</button>
+            </div>
+            <a class="invite-open" href="https://t.me/woqlinks" target="_blank" rel="noopener">Open Telegram →</a>
+          </div>
 
           <!-- Welcome bonus (shown only for new signups) -->
           <div class="bonus-banner" id="cb-bonus-banner" style="display:none">
@@ -687,6 +716,7 @@
   // ── WOKU owner UID — replace with your actual CinnaPay UID ─────────────────
   const WOKU_UID = 'iBEn6h3QCDRBTZdUhR8LxPWl1vM2';
   const FEE      = 1;
+  const JOIN_LINK = 'https://t.me/woqlinks';
 
   // ── State ────────────────────────────────────────────────────────────────────
   let cbUser     = null;  // Firebase auth user
@@ -697,7 +727,6 @@
   // confirm screen on top of the success view, and hitting "← Back" was undone
   // by the next snapshot.
   let paymentDone      = false; // stays true once the success view is shown
-  let confirmDismissed = false; // user pressed Back — don't auto re-show
 
   // ── Sign-in flow: OAuth-style popup on cinnapay.com ───────────────────
   // The user signs in + consents on cinnapay.com; a custom token comes back
@@ -719,14 +748,19 @@
     if (popupPoll) { clearInterval(popupPoll); popupPoll = null; }
   }
 
-  async function finishAuth(customToken) {
+  function setAuthLoadingText(text) {
+    const el = document.getElementById('cb-auth-loading');
+    if (el) el.innerHTML = text + '<span class="dots"><span>.</span><span>.</span><span>.</span></span>';
+  }
+
+  async function finishAuth(customToken, isNewUserFlag) {
+    setAuthLoadingText('Signing you in');
     try {
       const res = await cb.loginWithCustomToken(customToken);
       cbUser     = res.user;
       cbUserData = res.userData;
-      isNewUser  = cb.isNewUser;
-      setLoading('cb-continue-btn', 'cb-auth-loading', 'cb-auth-error', false);
-      showConfirmScreen(false);
+      isNewUser  = !!isNewUserFlag || cb.isNewUser;
+      payEntryFee();
     } catch(e) {
       // Orphaned signup (e.g. created by the old embedded form whose
       // profile write was denied): finish provisioning with a name.
@@ -735,9 +769,8 @@
           const res = await repairProfile();
           cbUser     = res.user;
           cbUserData = res.userData;
-          isNewUser  = cb.isNewUser;
-          setLoading('cb-continue-btn', 'cb-auth-loading', 'cb-auth-error', false);
-          showConfirmScreen(true);
+          isNewUser  = true;
+          payEntryFee();
           return;
         } catch(repairErr) { e = repairErr; }
       }
@@ -747,9 +780,15 @@
   }
 
   window.continueWithCinnaPay = function() {
+    // Already signed in on this origin (returning user): the consent on
+    // cinnapay.com already happened, so this click pays directly.
+    if (cbUser && cbUserData) { payEntryFee(); return; }
     authState = makeAuthState();
     const url = AUTH_BASE + '/authorize?return_to=' + encodeURIComponent(location.origin)
       + '&label=' + encodeURIComponent('WoqHentai')
+      + '&amount=' + encodeURIComponent(FEE)
+      + '&payee=' + encodeURIComponent('Woku')
+      + '&purpose=' + encodeURIComponent('WoqHentai entry fee — invite link delivered in your transaction note after payment')
       + '&state=' + encodeURIComponent(authState);
     setLoading('cb-continue-btn', 'cb-auth-loading', 'cb-auth-error', true);
     popupWin = window.open(url, 'cinnapay-authorize', 'popup=yes,width=520,height=680');
@@ -781,7 +820,7 @@
       showError('cb-auth-error', 'Authorization cancelled.');
       return;
     }
-    await finishAuth(data.customToken);
+    await finishAuth(data.customToken, data.isNewUser);
   });
 
   // Full-tab return: cinnapay.com/authorize redirects back here with the
@@ -797,7 +836,7 @@
       showError('cb-auth-error', 'Authorization cancelled.');
     } else if (token) {
       authState = returnedState;
-      finishAuth(token);
+      finishAuth(token, params.get('cp_new') === '1');
     }
   })();
 
@@ -872,76 +911,70 @@
     cbUser     = user;
     cbUserData = userData;
     isNewUser  = cb.isNewUser;
-    if (paymentDone || confirmDismissed) return;
-    showConfirmScreen(false);
+    if (paymentDone) return;
+    // Consent already happened on cinnapay.com — this click pays directly.
+    const btn = document.getElementById('cb-continue-btn');
+    if (btn && !btn.disabled) btn.textContent = 'Pay ₱1.00 entry fee →';
   });
 
-  function showConfirmScreen(newUser) {
-    document.getElementById('cb-auth-view').style.display    = 'none';
-    document.getElementById('cb-confirm-view').classList.add('show');
-
-    const name   = cbUserData?.name || 'You';
-    const avatar = document.getElementById('confirm-avatar');
-    if (cbUserData?.photoURL) {
-      avatar.innerHTML = `<img src="${cbUserData.photoURL}" style="width:100%;height:100%;object-fit:cover;border-radius:50%">`;
-    } else {
-      avatar.textContent = name[0].toUpperCase();
-    }
-    document.getElementById('confirm-name').textContent = name;
-  }
-
-  window.cancelConfirm = function() {
-    confirmDismissed = true;
-    document.getElementById('cb-confirm-view').classList.remove('show');
-    document.getElementById('cb-auth-view').style.display = '';
-  };
-
-  window.confirmCbPayment = async function() {
+  async function payEntryFee() {
     if (!cbUser || !cbUserData) return;
 
-    const errEl  = document.getElementById('cb-confirm-error');
-    const loadEl = document.getElementById('cb-confirm-loading');
-    const btn    = document.getElementById('cb-confirm-btn');
-    errEl.classList.remove('show');
-    loadEl.classList.remove('show');
-
-    const balance = cbUserData.balance || 0;
-    if (balance < FEE) {
-      showError('cb-confirm-error', `Insufficient balance. Your account has ₱${balance.toFixed(2)}.`);
-      return;
-    }
-
-    btn.disabled = true;
-    loadEl.classList.add('show');
+    setLoading('cb-continue-btn', 'cb-auth-loading', 'cb-auth-error', true);
+    setAuthLoadingText('Paying ₱1.00 to Woku');
 
     try {
-      await cb.processPayment(WOKU_UID, FEE, 'Welcome to ヲク. Here is your link to join: https://t.me/woqlinks');
-      
-      // Update local state balance from SDK
-      cbUserData = cb.userData;
+      await cb.processPayment(WOKU_UID, FEE, `Welcome to ヲク. Here is your link to join: ${JOIN_LINK}`);
 
-      loadEl.classList.remove('show');
       paymentDone = true;
-      document.getElementById('cb-confirm-view').classList.remove('show');
+      cbUserData = cb.userData;
+      setLoading('cb-continue-btn', 'cb-auth-loading', 'cb-auth-error', false);
 
-      // Welcome message
+      const linkEl = document.getElementById('invite-link');
+      if (linkEl) linkEl.textContent = JOIN_LINK;
+
       const sub = document.getElementById('cb-success-sub');
-      const linkMsg = `🔗 The group link is in your <strong>CinnaPay transaction history</strong>.<br>Open CinnaPay now to see it.`;
       if (isNewUser) {
-        sub.innerHTML = `Welcome to ヲク, <strong>${cbUserData.name || 'friend'}</strong>!<br><br>${linkMsg}`;
+        sub.innerHTML = `Welcome to ヲク, <strong>${cbUserData.name || 'friend'}</strong>!`;
         document.getElementById('cb-bonus-banner').style.display = '';
       } else {
-        sub.innerHTML = `Welcome back, <strong>${cbUserData.name || 'friend'}</strong>!<br><br>${linkMsg}`;
+        sub.innerHTML = `Welcome back to ヲク, <strong>${cbUserData.name || 'friend'}</strong>!`;
       }
 
       renderPerks('cb-perks-unlock');
+      document.getElementById('cb-auth-view').style.display = 'none';
       document.getElementById('cb-success-view').classList.add('show');
 
     } catch(err) {
       console.error(err);
-      showError('cb-confirm-error', err.message || 'Payment failed. Please try again.');
-      btn.disabled = false;
-      loadEl.classList.remove('show');
+      setLoading('cb-continue-btn', 'cb-auth-loading', 'cb-auth-error', false);
+      const msg = err.message || 'Payment failed. Please try again.';
+      const hint = /insufficient/i.test(msg)
+        ? ' Your CinnaPay balance is too low for the ₱1.00 fee — top up on cinnapay.com (or grab a loan there), then try again. You are already signed in.'
+        : '';
+      showError('cb-auth-error', msg + hint);
+    }
+  }
+
+  window.copyInviteLink = async function() {
+    const btn = document.getElementById('copy-invite-btn');
+    try {
+      await navigator.clipboard.writeText(JOIN_LINK);
+    } catch(e) {
+      const ta = document.createElement('textarea');
+      ta.value = JOIN_LINK;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    toast('Invite link copied! 🐱', 'success');
+    if (btn) {
+      const old = btn.textContent;
+      btn.textContent = 'Copied ✓';
+      setTimeout(() => { btn.textContent = old; }, 2000);
     }
   };
 

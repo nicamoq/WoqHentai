@@ -126,6 +126,17 @@ export class CinnaBank {
     return result;
   }
 
+  /**
+   * Fetch any user's public profile doc ({ uid, name, balance, ... }) or
+   * null if it doesn't exist. Handy for confirm screens ("Paying Woku").
+   * Note the doc includes balance — only display fields your UI needs.
+   */
+  async getUserProfile(uid) {
+    if (!uid) return null;
+    const snap = await getDoc(doc(this._db, "users", uid));
+    return snap.exists() ? { uid, ...snap.data() } : null;
+  }
+
   /** Re-read users/{uid} from Firestore and refresh this.userData. */
   async refreshProfile() {
     if (!this.user) throw new Error("No user authenticated.");

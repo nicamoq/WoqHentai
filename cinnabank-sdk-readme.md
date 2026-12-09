@@ -90,6 +90,11 @@ Sends a Firebase password-reset email. Throws if no email is given.
 
 ### `cb.logout()`
 
+### `cb.getUserProfile(uid)` → `Promise<profile | null>`
+
+Fetch another user's public profile doc (e.g. to show "Paying Woku" on a
+confirm screen). Returns `{ uid, name, balance, ... }` or `null`.
+
 ### `cb.refreshProfile()` → `Promise<userData>`
 
 Re-reads the profile doc. (Money methods call this for you after success.)
