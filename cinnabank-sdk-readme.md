@@ -72,6 +72,18 @@ bonus server-side. See migration notes for `provision-failed` recovery.
 Finishes a signup whose profile was never provisioned. Requires a signed-in
 user (i.e. after `login()` rejected with `profile-missing`).
 
+### `cb.loginWithCustomToken(customToken)` → `Promise<{ user, userData }>`
+
+Second half of the OAuth-style authorize flow. Open
+`https://cinnapay.com/authorize?return_to=<your-origin>&label=<YourApp>&state=<nonce>`
+in a popup; after the user signs in and consents *on cinnapay.com*, the
+popup `postMessage`s `{ type: 'cinnapay:auth', customToken, state }` to
+`<your-origin>` — pass that token here. Also handles the full-tab
+fallback: the authorize page redirects back to
+`<your-origin>/join.html#cp_token=…&cp_state=…`, so read the fragment on
+load and call this. Rejects with `err.code === 'profile-missing'` for
+interrupted signups (see `completeSignup`).
+
 ### `cb.resetPassword(email)` → `Promise<true>`
 
 Sends a Firebase password-reset email. Throws if no email is given.

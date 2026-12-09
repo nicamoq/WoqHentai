@@ -21,7 +21,7 @@
 
 import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/12.14.0/firebase-app.js";
 import { getFirestore, doc, getDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/12.14.0/firebase-firestore.js";
-import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/12.14.0/firebase-auth.js";
+import { getAuth, signInWithEmailAndPassword, signInWithCustomToken, createUserWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/12.14.0/firebase-auth.js";
 
 const DEFAULT_FIREBASE_CONFIG = {
   apiKey:            "AIzaSyCRLhAHtcKU54-utFf_LWUFD2cBO5_Cok4",
@@ -198,6 +198,35 @@ export class CinnaBank {
    */
   async login(email, password) {
     const cred = await signInWithEmailAndPassword(this._auth, email, password);
+    this.user = cred.user;
+    this.isNewUser = false;
+    const snap = await getDoc(doc(this._db, "users", cred.user.uid));
+    if (!snap.exists()) {
+      const err = new Error(
+        "Signed in, but this account has no CinnaPay profile yet (an earlier signup may have been interrupted). " +
+        "Call completeSignup(name) to finish creating it."
+      );
+      err.code = "profile-missing";
+      throw err;
+    }
+    this.userData = snap.data();
+    return { user: this.user, userData: this.userData };
+  }
+
+  /**
+   * Sign in with a CinnaPay custom token — the second half of the OAuth-style
+   * authorize flow: the partner opens https://cinnapay.com/authorize in a
+   * popup, the user signs in + consents THERE, and the popup postMessages a
+   * short-lived custom token back (minted by
+   * POST /api/account?action=customtoken). Swap it here for a local session;
+   * afterwards payments etc. work exactly like login(). Throws with
+   * err.code === "profile-missing" if the account has no profile yet
+   * (completeSignup(name) repairs it).
+   * @returns {Promise<{user, userData}>}
+   */
+  async loginWithCustomToken(customToken) {
+    if (!customToken) throw new Error("No custom token provided.");
+    const cred = await signInWithCustomToken(this._auth, customToken);
     this.user = cred.user;
     this.isNewUser = false;
     const snap = await getDoc(doc(this._db, "users", cred.user.uid));

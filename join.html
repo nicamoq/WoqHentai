@@ -596,70 +596,25 @@
             <div class="cb-logo-text">Cinna<em>Pay</em></div>
           </div>
 
-          <!-- CinnaPay promo strip -->
           <div class="gate-notice" style="margin-bottom:18px;">
             <div class="gate-icon">🎌</div>
             <div class="gate-text">
               <div class="gate-title">One-time entry fee</div>
-              <div class="gate-sub">Sign in with your CinnaPay account to unlock the community. New here? Create a free account and get a <strong>₱1,000 welcome bonus</strong> instantly, plus a free virtual debit card.</div>
+              <div class="gate-sub">Sign in with CinnaPay on <strong>cinnapay.com</strong> and authorize WoqHentai — your password never touches this site. New here? Create your free CinnaPay account over there and get a <strong>₱1,000 welcome bonus</strong> instantly, plus a free virtual debit card.</div>
             </div>
-          </div>
-          <div class="auth-sub-tabs">
-            <button class="auth-sub-btn active" id="sub-login-btn" onclick="switchAuthMode('login')">Sign in</button>
-            <button class="auth-sub-btn" id="sub-signup-btn" onclick="switchAuthMode('signup')">Create account</button>
           </div>
 
-          <!-- Sign in fields -->
-          <div id="cb-login-fields">
-            <div class="fields">
-              <div class="field">
-                <label>Email</label>
-                <input type="email" id="cb-login-email" placeholder="you@example.com" autocomplete="email"/>
-              </div>
-              <div class="field">
-                <label>Password</label>
-                <input type="password" id="cb-login-password" placeholder="••••••••" autocomplete="current-password"/>
-              </div>
-            </div>
-            <div class="amount-row">
-              <div class="amount-label">Entry fee</div>
-              <div class="amount-value">₱1.00</div>
-            </div>
-            <button class="btn-cb" id="cb-login-btn" onclick="processCbLogin()">Sign in &amp; pay ₱1</button>
-            <div class="status-msg error" id="cb-login-error"></div>
-            <div class="status-msg info"  id="cb-login-loading">
-              Signing in<span class="dots"><span>.</span><span>.</span><span>.</span></span>
-            </div>
-            <div class="form-hint">No account? <a onclick="switchAuthMode('signup')">Create one free →</a></div>
+          <div class="amount-row">
+            <div class="amount-label">Entry fee</div>
+            <div class="amount-value">₱1.00</div>
           </div>
 
-          <!-- Sign up fields -->
-          <div id="cb-signup-fields" style="display:none">
-            <div class="fields">
-              <div class="field">
-                <label>Full name</label>
-                <input type="text" id="cb-signup-name" placeholder="Your name" autocomplete="name"/>
-              </div>
-              <div class="field">
-                <label>Email</label>
-                <input type="email" id="cb-signup-email" placeholder="you@example.com" autocomplete="email"/>
-              </div>
-              <div class="field">
-                <label>Password</label>
-                <input type="password" id="cb-signup-password" placeholder="At least 6 characters" autocomplete="new-password"/>
-              </div>
-            </div>
-            <div class="amount-row">
-              <div class="amount-label">Entry fee after signup</div>
-              <div class="amount-value">₱1.00</div>
-            </div>
-            <button class="btn-cb" id="cb-signup-btn" onclick="processCbSignup()">Create account &amp; pay ₱1</button>
-            <div class="status-msg error" id="cb-signup-error"></div>
-            <div class="status-msg info"  id="cb-signup-loading">
-              Creating account<span class="dots"><span>.</span><span>.</span><span>.</span></span>
-            </div>
-            <div class="form-hint">Already have an account? <a onclick="switchAuthMode('login')">Sign in →</a></div>
+          <button class="btn-cb" id="cb-continue-btn" onclick="continueWithCinnaPay()">Continue with CinnaPay →</button>
+          <div class="status-msg error" id="cb-auth-error"></div>
+          <div class="status-msg info"  id="cb-auth-loading">
+            Opening cinnapay.com<span class="dots"><span>.</span><span>.</span><span>.</span></span>
           </div>
+          <div class="form-hint">Secure sign-in on cinnapay.com · you'll confirm the ₱1.00 on the next screen</div>
         </div>
 
         <!-- Confirm screen (logged-in user confirms ₱1 deduction) -->
@@ -744,13 +699,107 @@
   let paymentDone      = false; // stays true once the success view is shown
   let confirmDismissed = false; // user pressed Back — don't auto re-show
 
-  window.switchAuthMode = function(mode) {
-    const isLogin = mode === 'login';
-    document.getElementById('cb-login-fields').style.display  = isLogin ? '' : 'none';
-    document.getElementById('cb-signup-fields').style.display = isLogin ? 'none' : '';
-    document.getElementById('sub-login-btn').classList.toggle('active',  isLogin);
-    document.getElementById('sub-signup-btn').classList.toggle('active', !isLogin);
+  // ── Sign-in flow: OAuth-style popup on cinnapay.com ───────────────────
+  // The user signs in + consents on cinnapay.com; a custom token comes back
+  // via postMessage (popup) or URL fragment (full-tab fallback).
+  const AUTH_BASE = (location.hostname === 'localhost' || location.hostname === '127.0.0.1')
+    ? 'http://localhost:5173'
+    : 'https://cinnapay.com';
+  let authState = null;
+  let popupWin = null;
+  let popupPoll = null;
+
+  function makeAuthState() {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    return [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  function stopPopupPoll() {
+    if (popupPoll) { clearInterval(popupPoll); popupPoll = null; }
+  }
+
+  async function finishAuth(customToken) {
+    try {
+      const res = await cb.loginWithCustomToken(customToken);
+      cbUser     = res.user;
+      cbUserData = res.userData;
+      isNewUser  = cb.isNewUser;
+      setLoading('cb-continue-btn', 'cb-auth-loading', 'cb-auth-error', false);
+      showConfirmScreen(false);
+    } catch(e) {
+      // Orphaned signup (e.g. created by the old embedded form whose
+      // profile write was denied): finish provisioning with a name.
+      if (e.code === 'profile-missing') {
+        try {
+          const res = await repairProfile();
+          cbUser     = res.user;
+          cbUserData = res.userData;
+          isNewUser  = cb.isNewUser;
+          setLoading('cb-continue-btn', 'cb-auth-loading', 'cb-auth-error', false);
+          showConfirmScreen(true);
+          return;
+        } catch(repairErr) { e = repairErr; }
+      }
+      setLoading('cb-continue-btn', 'cb-auth-loading', 'cb-auth-error', false);
+      showError('cb-auth-error', e.message || 'Sign-in failed. Please try again.');
+    }
+  }
+
+  window.continueWithCinnaPay = function() {
+    authState = makeAuthState();
+    const url = AUTH_BASE + '/authorize?return_to=' + encodeURIComponent(location.origin)
+      + '&label=' + encodeURIComponent('WoqHentai')
+      + '&state=' + encodeURIComponent(authState);
+    setLoading('cb-continue-btn', 'cb-auth-loading', 'cb-auth-error', true);
+    popupWin = window.open(url, 'cinnapay-authorize', 'popup=yes,width=520,height=680');
+    if (!popupWin) {
+      // Popup blocked — run the authorize page full-tab instead; it
+      // redirects back here with the result in the URL fragment.
+      window.location.href = url;
+      return;
+    }
+    stopPopupPoll();
+    popupPoll = setInterval(() => {
+      if (popupWin && popupWin.closed) {
+        stopPopupPoll();
+        setLoading('cb-continue-btn', 'cb-auth-loading', 'cb-auth-error', false);
+        showError('cb-auth-error', 'The CinnaPay window was closed before finishing. Try again.');
+      }
+    }, 500);
   };
+
+  window.addEventListener('message', async (event) => {
+    if (event.origin !== AUTH_BASE) return;
+    const data = event.data || {};
+    if (data.type !== 'cinnapay:auth' && data.type !== 'cinnapay:auth-cancelled') return;
+    if (!authState || data.state !== authState) return;
+    authState = null;
+    stopPopupPoll();
+    if (data.type === 'cinnapay:auth-cancelled') {
+      setLoading('cb-continue-btn', 'cb-auth-loading', 'cb-auth-error', false);
+      showError('cb-auth-error', 'Authorization cancelled.');
+      return;
+    }
+    await finishAuth(data.customToken);
+  });
+
+  // Full-tab return: cinnapay.com/authorize redirects back here with the
+  // result in the fragment (#cp_token=... or #cp_error=cancelled).
+  (function consumeAuthFragment() {
+    if (!location.hash || !location.hash.includes('cp_')) return;
+    const params = new URLSearchParams(location.hash.slice(1));
+    const token = params.get('cp_token');
+    const err = params.get('cp_error');
+    const returnedState = params.get('cp_state');
+    history.replaceState(null, '', location.pathname + location.search);
+    if (err === 'cancelled') {
+      showError('cb-auth-error', 'Authorization cancelled.');
+    } else if (token) {
+      authState = returnedState;
+      finishAuth(token);
+    }
+  })();
 
   // ── Toast ────────────────────────────────────────────────────────────────────
   function toast(msg, type = '') {
@@ -826,72 +875,6 @@
     if (paymentDone || confirmDismissed) return;
     showConfirmScreen(false);
   });
-
-  window.processCbLogin = async function() {
-    const email    = document.getElementById('cb-login-email').value.trim();
-    const password = document.getElementById('cb-login-password').value;
-    if (!email || !password) { showError('cb-login-error', 'Please fill in your email and password.'); return; }
-
-    setLoading('cb-login-btn', 'cb-login-loading', 'cb-login-error', true);
-    try {
-      const res = await cb.login(email, password);
-      cbUser     = res.user;
-      cbUserData = res.userData;
-      isNewUser  = cb.isNewUser;
-      setLoading('cb-login-btn', 'cb-login-loading', 'cb-login-error', false);
-      showConfirmScreen(false);
-    } catch(e) {
-      // Orphaned signup (Auth account exists, profile never provisioned —
-      // happened while the old SDK wrote profiles client-side): finish it.
-      if (e.code === 'profile-missing') {
-        try {
-          const res = await repairProfile();
-          cbUser     = res.user;
-          cbUserData = res.userData;
-          isNewUser  = cb.isNewUser;
-          setLoading('cb-login-btn', 'cb-login-loading', 'cb-login-error', false);
-          showConfirmScreen(true);
-          return;
-        } catch(repairErr) { e = repairErr; }
-      }
-      cbFail('login', e.message);
-    }
-  };
-
-  window.processCbSignup = async function() {
-    const name     = document.getElementById('cb-signup-name').value.trim();
-    const email    = document.getElementById('cb-signup-email').value.trim();
-    const password = document.getElementById('cb-signup-password').value;
-
-    if (!name)            { showError('cb-signup-error', 'Please enter your name.'); return; }
-    if (!email)           { showError('cb-signup-error', 'Please enter your email.'); return; }
-    if (password.length < 6) { showError('cb-signup-error', 'Password must be at least 6 characters.'); return; }
-
-    setLoading('cb-signup-btn', 'cb-signup-loading', 'cb-signup-error', true);
-    try {
-      const res = await cb.signup(name, email, password);
-      cbUser     = res.user;
-      cbUserData = res.userData;
-      isNewUser  = cb.isNewUser;
-      setLoading('cb-signup-btn', 'cb-signup-loading', 'cb-signup-error', false);
-      showConfirmScreen(true);
-    } catch(e) {
-      // Auth account was created but server provisioning failed: retry the
-      // (idempotent) completion once with the name already on the form.
-      if (e.code === 'provision-failed') {
-        try {
-          const res = await cb.completeSignup(name);
-          cbUser     = res.user;
-          cbUserData = res.userData;
-          isNewUser  = cb.isNewUser;
-          setLoading('cb-signup-btn', 'cb-signup-loading', 'cb-signup-error', false);
-          showConfirmScreen(true);
-          return;
-        } catch(retryErr) { e = retryErr; }
-      }
-      cbFail('signup', e.message);
-    }
-  };
 
   function showConfirmScreen(newUser) {
     document.getElementById('cb-auth-view').style.display    = 'none';
@@ -970,11 +953,6 @@
     return cb.completeSignup(name.trim());
   }
 
-  function cbFail(mode, msg) {
-    showError(`cb-${mode}-error`, msg);
-    document.getElementById(`cb-${mode}-loading`).classList.remove('show');
-    document.getElementById(`cb-${mode}-btn`).disabled = false;
-  }
 </script>
 </body>
 </html>
