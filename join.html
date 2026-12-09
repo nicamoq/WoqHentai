@@ -844,6 +844,19 @@
       setLoading('cb-login-btn', 'cb-login-loading', 'cb-login-error', false);
       showConfirmScreen(false);
     } catch(e) {
+      // Orphaned signup (Auth account exists, profile never provisioned —
+      // happened while the old SDK wrote profiles client-side): finish it.
+      if (e.code === 'profile-missing') {
+        try {
+          const res = await repairProfile();
+          cbUser     = res.user;
+          cbUserData = res.userData;
+          isNewUser  = cb.isNewUser;
+          setLoading('cb-login-btn', 'cb-login-loading', 'cb-login-error', false);
+          showConfirmScreen(true);
+          return;
+        } catch(repairErr) { e = repairErr; }
+      }
       cbFail('login', e.message);
     }
   };
@@ -866,6 +879,19 @@
       setLoading('cb-signup-btn', 'cb-signup-loading', 'cb-signup-error', false);
       showConfirmScreen(true);
     } catch(e) {
+      // Auth account was created but server provisioning failed: retry the
+      // (idempotent) completion once with the name already on the form.
+      if (e.code === 'provision-failed') {
+        try {
+          const res = await cb.completeSignup(name);
+          cbUser     = res.user;
+          cbUserData = res.userData;
+          isNewUser  = cb.isNewUser;
+          setLoading('cb-signup-btn', 'cb-signup-loading', 'cb-signup-error', false);
+          showConfirmScreen(true);
+          return;
+        } catch(retryErr) { e = retryErr; }
+      }
       cbFail('signup', e.message);
     }
   };
@@ -938,6 +964,14 @@
       loadEl.classList.remove('show');
     }
   };
+
+  // Finish an orphaned signup: the user is signed in, only the profile
+  // (₱1,000 bonus included) is missing. Provisioning is idempotent.
+  async function repairProfile() {
+    const name = prompt('Your CinnaPay account exists but setup never finished. Enter your full name to complete it and claim your ₱1,000 welcome bonus:');
+    if (!name || !name.trim()) throw new Error('Profile setup cancelled — sign in again any time to finish it.');
+    return cb.completeSignup(name.trim());
+  }
 
   function cbFail(mode, msg) {
     showError(`cb-${mode}-error`, msg);
