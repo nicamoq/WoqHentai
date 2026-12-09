@@ -237,7 +237,14 @@ export class CinnaBank {
    */
   async loginWithCustomToken(customToken) {
     if (!customToken) throw new Error("No custom token provided.");
-    const cred = await signInWithCustomToken(this._auth, customToken);
+    // Bounded: a stalled auth round-trip must reject, not hang forever.
+    const cred = await Promise.race([
+      signInWithCustomToken(this._auth, customToken),
+      new Promise((_, reject) => setTimeout(
+        () => reject(new Error("Sign-in timed out — check your connection and try again")),
+        15000
+      )),
+    ]);
     this.user = cred.user;
     this.isNewUser = false;
     const snap = await getDoc(doc(this._db, "users", cred.user.uid));
