@@ -6,21 +6,22 @@
   <title>woku — join</title>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@300;400;500;700&family=DM+Sans:wght@300;400;500&family=Playfair+Display:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet"/>
   <style>
-    /* ── CinnaPay dark theme (tokens from cinnapay-web src/styles/tokens.css
-          [data-theme="dark"]), Woq layout kept from the original page ── */
+    /* ── Freshen v3: neutral-dark surfaces + CinnaPay cinnamon accent.
+          Wordmark/tabs/buttons follow CinnaPay's AuthModal dark variant
+          (src/components/auth/AuthModal.module.css). Layout unchanged. ── */
     :root {
-      --bg:        #120e0c;
-      --surface:   #1a1412;
-      --surface2:  #231b17;
-      --border:    #332720;
-      --border2:   #45352b;
-      --text:      #faf6f0;
-      --muted:     #b8a394;
-      --faint:     #6f5b4c;
+      --bg:        #0c0c0e;
+      --surface:   #17171c;
+      --surface2:  #1e1e24;
+      --input:     #0e0e11;
+      --border:    #26262e;
+      --border2:   #34343f;
+      --text:      #f4f4f5;
+      --muted:     #a1a1aa;
+      --faint:     #71717a;
       --cinna:     #c8622a;
-      --cinna-bright: #f2935d;
-      --cinna-light:  #f8b48b;
-      --cinna-dark:   #8b3d14;
+      --accent:    #f2935d;
+      --accent-text: #1c0a02;
       --gold:      #e8a84e;
       --pink:      #fe085b;
       --green:     #4ade80;
@@ -36,7 +37,7 @@
       font-family: 'DM Sans', sans-serif;
       -webkit-font-smoothing: antialiased;
     }
-    ::selection { background: rgba(200, 98, 42, 0.35); }
+    ::selection { background: rgba(242, 147, 93, 0.35); }
 
     /* ── Layout ── */
     .page {
@@ -55,7 +56,7 @@
       top: -200px; left: 50%;
       transform: translateX(-50%);
       width: 700px; height: 460px;
-      background: radial-gradient(ellipse, rgba(200, 98, 42, 0.14) 0%, transparent 70%);
+      background: radial-gradient(ellipse, rgba(242, 147, 93, 0.1) 0%, transparent 70%);
       pointer-events: none;
     }
     .page::after {
@@ -63,7 +64,7 @@
       position: fixed;
       bottom: -150px; right: -80px;
       width: 400px; height: 400px;
-      background: radial-gradient(ellipse, rgba(254, 8, 91, 0.05) 0%, transparent 70%);
+      background: radial-gradient(ellipse, rgba(254, 8, 91, 0.045) 0%, transparent 70%);
       pointer-events: none;
     }
 
@@ -99,8 +100,8 @@
       display: flex;
       align-items: center;
       gap: 6px;
-      background: rgba(250, 246, 240, 0.04);
-      border: 1px solid var(--border2);
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border);
       border-radius: 20px;
       padding: 6px 12px;
       font-size: 12px;
@@ -109,18 +110,18 @@
     .perk-chip-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--pink); flex-shrink: 0; }
     .perk-chip-dot.gold { background: var(--gold); }
     .perk-chip-dot.green { background: #2ecc71; }
-    .perk-chip-dot.cinna { background: var(--cinna-bright); }
+    .perk-chip-dot.cinna { background: var(--accent); }
 
     /* ── Card ── */
     .paywall-card {
-      background: linear-gradient(180deg, #1d1512 0%, var(--surface) 100%);
+      background: linear-gradient(180deg, #1a1a21 0%, #141419 100%);
       border: 1px solid var(--border);
-      border-radius: 22px;
+      border-radius: 20px;
       width: 100%;
       max-width: 440px;
       overflow: hidden;
       position: relative; z-index: 1;
-      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
       animation: cardRise 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
     }
     @keyframes cardRise {
@@ -132,165 +133,172 @@
       background: linear-gradient(90deg, var(--pink) 0%, var(--cinna) 50%, var(--gold) 100%);
     }
     @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
-    .card-inner { padding: 28px 30px 30px; }
+    .card-inner { padding: 26px 26px 22px; }
 
     /* ── Gate notice ── */
     .gate-notice {
       display: flex;
       align-items: flex-start;
       gap: 13px;
-      background: rgba(200, 98, 42, 0.12);
-      border: 1px solid rgba(200, 98, 42, 0.32);
+      background: var(--surface2);
+      border: 1px solid var(--border);
       border-radius: 12px;
       padding: 15px;
-      margin-bottom: 24px;
+      margin-bottom: 20px;
     }
     .gate-icon { font-size: 20px; flex-shrink: 0; line-height: 1.25; }
-    .gate-title { font-size: 13px; font-weight: 500; color: var(--text); margin-bottom: 3px; }
+    .gate-title { font-size: 13px; font-weight: 600; color: var(--text); margin-bottom: 3px; }
     .gate-sub { font-size: 12px; color: var(--muted); line-height: 1.55; }
-    .gate-sub strong { color: var(--cinna-light); }
-
-    /* ── Section label ── */
-    .section-label {
-      font-size: 10px; font-weight: 500;
-      color: var(--faint); letter-spacing: 0.12em;
-      text-transform: uppercase;
-      margin-bottom: 12px;
-      display: flex; align-items: center; gap: 8px;
-    }
-    .section-label::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+    .gate-sub strong { color: var(--accent); font-weight: 700; }
 
     /* ── Fields ── */
     .fields { display: flex; flex-direction: column; gap: 12px; margin-bottom: 18px; }
     .field { display: flex; flex-direction: column; gap: 5px; }
     .field label {
-      font-size: 11px; font-weight: 500;
+      font-size: 11px; font-weight: 600;
       color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase;
     }
     .field input {
-      background: var(--surface2);
+      background: var(--input);
       border: 1px solid var(--border);
       border-radius: 10px;
-      padding: 12px 14px;
+      padding: 11px 13px;
       font-family: 'DM Sans', sans-serif;
       font-size: 14px; color: var(--text);
       outline: none; width: 100%;
-      transition: border-color 0.2s, box-shadow 0.2s;
+      transition: border-color 0.15s;
     }
     .field input::placeholder { color: var(--faint); }
-    .field input:focus {
-      border-color: var(--cinna-bright);
-      box-shadow: 0 0 0 3px rgba(242, 147, 93, 0.18);
-    }
+    .field input:focus { border-color: var(--accent); }
     .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 
     .forgot-btn {
       align-self: flex-end;
       background: none; border: none;
-      color: var(--cinna-bright);
-      font-size: 12px; cursor: pointer;
+      color: var(--text); opacity: 0.7;
+      font-size: 12px; font-weight: 600; cursor: pointer;
       padding: 0; margin-top: 1px;
+      transition: opacity 0.15s, color 0.15s;
     }
-    .forgot-btn:hover { text-decoration: underline; }
+    .forgot-btn:hover { opacity: 1; color: var(--accent); }
 
-    /* Password strength (CinnaPay AuthPage meter, dark-adjusted) */
+    /* Password strength (CinnaPay AuthModal meter) */
     .strength { display: flex; align-items: center; gap: 10px; margin-top: 3px; }
     .strength-bar {
-      flex: 1; height: 4px; border-radius: 4px;
-      background: var(--border); overflow: hidden;
+      flex: 1; height: 6px; border-radius: 999px;
+      background: rgba(128, 128, 128, 0.15); overflow: hidden;
     }
     .strength-fill {
-      height: 100%; border-radius: 4px;
-      transition: width 0.3s ease, background 0.3s ease;
+      height: 100%; border-radius: 999px;
+      transition: width 200ms ease, background 200ms ease;
     }
-    .strength-label { font-size: 10.5px; width: 72px; text-align: right; }
+    .strength-label { font-size: 11px; font-weight: 700; white-space: nowrap; }
 
     /* ── Amount row ── */
     .amount-row {
       display: flex; align-items: center; justify-content: space-between;
-      background: rgba(200, 98, 42, 0.12);
-      border: 1px solid rgba(200, 98, 42, 0.3);
+      background: var(--surface2);
+      border: 1px solid var(--border);
       border-radius: 10px;
       padding: 13px 16px;
       margin-bottom: 18px;
     }
     .amount-label { font-size: 12px; color: var(--muted); }
-    .amount-value { font-size: 20px; font-weight: 600; color: var(--cinna-light); }
+    .amount-value { font-size: 20px; font-weight: 700; color: var(--accent); }
 
-    /* ── Auth sub-tabs (login / signup) ── */
+    /* ── Auth sub-tabs (CinnaPay AuthModal tabs) ── */
     .auth-sub-tabs {
       display: flex;
-      background: var(--surface2);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 3px;
+      gap: 6px;
+      background: rgba(128, 128, 128, 0.08);
+      border-radius: 12px;
+      padding: 4px;
       margin-bottom: 20px;
-      gap: 2px;
     }
     .auth-sub-btn {
       flex: 1;
-      padding: 9px 8px;
+      padding: 9px;
       border: none;
-      border-radius: 7px;
+      border-radius: 9px;
       background: transparent;
       font-family: 'DM Sans', sans-serif;
-      font-size: 13px; font-weight: 500;
-      color: var(--muted);
+      font-size: 14px; font-weight: 700;
+      color: var(--text); opacity: 0.75;
       cursor: pointer;
-      transition: background 0.2s, color 0.2s;
+      transition: all 150ms ease;
     }
-    .auth-sub-btn:hover { color: var(--cinna-light); }
+    .auth-sub-btn:hover:not(.active) { opacity: 1; }
     .auth-sub-btn.active {
-      background: var(--cinna);
-      color: #fff;
-      box-shadow: 0 4px 12px rgba(200, 98, 42, 0.35);
+      background: var(--accent);
+      color: var(--accent-text);
+      opacity: 1;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
     }
 
-    /* CinnaPay inline logo */
-    .cb-inline-logo { display: flex; align-items: center; gap: 8px; margin-bottom: 18px; }
+    /* ── CinnaPay wordmark (AuthModal spec: DM Sans 800, upright accent Pay, 26px icon) ── */
+    .cb-inline-logo {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding-right: 24px;
+      margin-bottom: 18px;
+    }
     .cb-logo-img {
-      width: 30px; height: 30px;
-      border-radius: 8px;
+      width: 26px; height: 26px;
       display: block;
-      box-shadow: 0 6px 16px rgba(200, 98, 42, 0.35);
       flex-shrink: 0;
     }
-    .cb-logo-text { font-family: 'Playfair Display', serif; font-size: 16px; color: var(--muted); }
-    .cb-logo-text em { color: var(--cinna-bright); font-style: italic; font-weight: 700; }
+    .cb-logo-text {
+      font-family: 'DM Sans', sans-serif;
+      font-weight: 800;
+      font-size: 18px;
+      color: var(--text);
+      line-height: 1;
+    }
+    .cb-logo-text em { font-style: normal; color: var(--accent); }
 
-    /* ── Buttons ── */
-    .btn-cb {
-      width: 100%; padding: 14px;
-      background: var(--cinna); color: #fff;
+    /* ── Buttons (AuthModal submit) ── */
+    .btn-cb, .btn-confirm, .btn-proceed {
+      width: 100%;
+      padding: 13px;
+      background: var(--accent); color: var(--accent-text);
       border: none; border-radius: 12px;
       font-family: 'DM Sans', sans-serif;
-      font-size: 14px; font-weight: 600;
-      cursor: pointer;
-      transition: background 0.2s, transform 0.1s, box-shadow 0.2s;
-      box-shadow: 0 4px 14px rgba(200, 98, 42, 0.3);
+      font-size: 15px; font-weight: 800;
+      cursor: pointer; text-decoration: none;
+      display: block; text-align: center;
+      transition: opacity 150ms ease, transform 150ms ease;
     }
-    .btn-cb:hover:not(:disabled) { background: #a94f1e; transform: translateY(-1px); box-shadow: 0 8px 24px rgba(200, 98, 42, 0.35); }
-    .btn-cb:active:not(:disabled) { transform: scale(0.99); }
-    .btn-cb:disabled { opacity: 0.55; cursor: not-allowed; box-shadow: none; }
+    .btn-cb:hover:not(:disabled), .btn-confirm:hover:not(:disabled), .btn-proceed:hover {
+      opacity: 0.9; transform: translateY(-1px);
+    }
+    .btn-cb:disabled, .btn-confirm:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
+    .btn-confirm { margin-bottom: 10px; }
+    .btn-proceed-secondary {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    .btn-proceed-secondary:hover { background: #26262f; opacity: 1; transform: none; }
 
     /* ── Status messages ── */
     .status-msg {
       margin-top: 12px;
-      padding: 11px 14px;
+      padding: 10px 12px;
       border-radius: 10px;
       font-size: 13px;
       display: none; line-height: 1.5;
     }
     .status-msg.show { display: block; }
     .status-msg.error {
-      background: rgba(239, 68, 68, 0.12);
-      border: 1px solid rgba(239, 68, 68, 0.35);
-      color: var(--red);
+      background: rgba(220, 38, 38, 0.12);
+      border: 1px solid rgba(220, 38, 38, 0.35);
+      color: #ef4444;
     }
     .status-msg.info {
-      background: rgba(200, 98, 42, 0.1);
-      border: 1px solid rgba(200, 98, 42, 0.3);
-      color: var(--cinna-light);
+      background: rgba(242, 147, 93, 0.1);
+      border: 1px solid rgba(242, 147, 93, 0.3);
+      color: var(--accent);
       text-align: center;
     }
 
@@ -307,7 +315,7 @@
     .confirm-avatar {
       width: 60px; height: 60px;
       border-radius: 50%;
-      background: linear-gradient(135deg, var(--cinna-bright), var(--cinna));
+      background: linear-gradient(135deg, var(--accent), var(--cinna));
       display: flex; align-items: center; justify-content: center;
       font-family: 'Playfair Display', serif;
       font-size: 24px; font-weight: 700; color: #fff;
@@ -328,7 +336,7 @@
     .confirm-bank { font-size: 12px; color: var(--muted); margin-bottom: 20px; }
 
     .confirm-amount-box {
-      background: var(--surface2);
+      background: var(--input);
       border: 1px solid var(--border);
       border-radius: 12px;
       padding: 14px 20px;
@@ -339,20 +347,7 @@
       justify-content: space-between;
     }
     .confirm-amount-label { font-size: 12px; color: var(--muted); }
-    .confirm-amount-value { font-size: 22px; font-weight: 600; color: var(--cinna-light); }
-
-    .btn-confirm {
-      width: 100%; padding: 14px;
-      background: var(--cinna); color: #fff;
-      border: none; border-radius: 12px;
-      font-family: 'DM Sans', sans-serif;
-      font-size: 14px; font-weight: 600;
-      cursor: pointer; margin-bottom: 10px;
-      box-shadow: 0 4px 14px rgba(200, 98, 42, 0.3);
-      transition: background 0.2s, transform 0.1s;
-    }
-    .btn-confirm:hover:not(:disabled) { background: #a94f1e; transform: translateY(-1px); }
-    .btn-confirm:disabled { opacity: 0.55; cursor: not-allowed; box-shadow: none; }
+    .confirm-amount-value { font-size: 22px; font-weight: 700; color: var(--accent); }
 
     .btn-back-link {
       background: none; border: none;
@@ -360,7 +355,7 @@
       font-size: 13px; color: var(--muted);
       cursor: pointer;
     }
-    .btn-back-link:hover { color: var(--cinna-light); }
+    .btn-back-link:hover { color: var(--accent); }
 
     /* ── Success view ── */
     .success-view {
@@ -386,7 +381,7 @@
     }
     .success-ring::before {
       content: ''; position: absolute; inset: 6px;
-      background: var(--surface);
+      background: #17171c;
       border-radius: 50%;
     }
     .success-ring svg {
@@ -416,7 +411,7 @@
       display: flex;
       align-items: center;
       gap: 12px;
-      background: var(--surface2);
+      background: var(--input);
       border: 1px solid var(--border);
       border-radius: 12px;
       padding: 12px 14px;
@@ -439,11 +434,11 @@
     .perk-icon.green { background: rgba(74, 222, 128, 0.12); }
 
     .perk-info { flex: 1; }
-    .perk-name { font-size: 13px; font-weight: 500; color: var(--text); margin-bottom: 2px; }
+    .perk-name { font-size: 13px; font-weight: 600; color: var(--text); margin-bottom: 2px; }
     .perk-desc { font-size: 11px; color: var(--muted); line-height: 1.4; }
 
     .perk-badge {
-      font-size: 10px; font-weight: 500;
+      font-size: 10px; font-weight: 600;
       color: var(--green);
       background: rgba(74, 222, 128, 0.1);
       border: 1px solid rgba(74, 222, 128, 0.3);
@@ -454,8 +449,8 @@
     /* ── Welcome bonus banner ── */
     .bonus-banner {
       width: 100%;
-      background: rgba(200, 98, 42, 0.14);
-      border: 1px solid rgba(200, 98, 42, 0.35);
+      background: rgba(242, 147, 93, 0.09);
+      border: 1px solid rgba(242, 147, 93, 0.3);
       border-radius: 12px;
       padding: 14px 16px;
       display: flex;
@@ -466,7 +461,7 @@
     }
     .bonus-icon { font-size: 26px; flex-shrink: 0; }
     .bonus-text { flex: 1; text-align: left; }
-    .bonus-title { font-size: 13px; font-weight: 500; color: var(--text); margin-bottom: 2px; }
+    .bonus-title { font-size: 13px; font-weight: 600; color: var(--text); margin-bottom: 2px; }
     .bonus-sub   { font-size: 12px; color: var(--muted); }
 
     .preview-img-row {
@@ -480,7 +475,7 @@
       border-radius: 10px;
       overflow: hidden;
       aspect-ratio: 16/9;
-      background: var(--surface2);
+      background: var(--input);
       border: 1px solid var(--border);
       position: relative;
     }
@@ -509,22 +504,22 @@
       margin-top: 22px;
       text-align: center;
       font-size: 11px;
-      color: #5f4f43;
+      color: #55555f;
       position: relative; z-index: 1;
       line-height: 1.7;
     }
-    .footer a { color: #8a7462; text-decoration: none; }
-    .footer a:hover { color: var(--cinna-light); }
+    .footer a { color: #8e8ea0; text-decoration: none; }
+    .footer a:hover { color: var(--accent); }
     .cb-badge {
       display: inline-flex; align-items: center; gap: 6px;
-      background: rgba(200, 98, 42, 0.12);
-      border: 1px solid rgba(200, 98, 42, 0.32);
-      border-radius: 20px;
+      background: rgba(242, 147, 93, 0.09);
+      border: 1px solid rgba(242, 147, 93, 0.28);
+      border-radius: 999px;
       padding: 5px 12px;
-      font-size: 11px; color: var(--cinna-light);
+      font-size: 11px; font-weight: 600; color: var(--accent);
       margin-top: 14px;
     }
-    .cb-badge-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--cinna-bright); flex-shrink: 0; }
+    .cb-badge-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
 
     /* ── Toast ── */
     .toast {
@@ -537,7 +532,7 @@
       font-size: 13px; z-index: 100;
       transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
       white-space: nowrap;
-      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
       max-width: calc(100vw - 32px);
       overflow: hidden; text-overflow: ellipsis;
     }
@@ -551,7 +546,7 @@
       color: var(--muted);
       margin-top: 12px;
     }
-    .form-hint a { color: var(--cinna-bright); text-decoration: none; cursor: pointer; }
+    .form-hint a { color: var(--accent); text-decoration: none; cursor: pointer; font-weight: 600; }
     .form-hint a:hover { text-decoration: underline; }
 
     /* ── Success button row ── */
@@ -560,32 +555,13 @@
       grid-template-columns: 1fr;
       width: 100%;
     }
-    .btn-proceed {
-      padding: 14px;
-      background: var(--cinna); color: #fff;
-      border: none; border-radius: 12px;
-      font-family: 'DM Sans', sans-serif;
-      font-size: 14px; font-weight: 600;
-      cursor: pointer; text-decoration: none;
-      display: block; text-align: center;
-      box-shadow: 0 4px 14px rgba(200, 98, 42, 0.3);
-      transition: background 0.2s, transform 0.1s;
-    }
-    .btn-proceed:hover { background: #a94f1e; transform: translateY(-1px); }
-    .btn-proceed-secondary {
-      background: var(--surface2);
-      border: 1px solid var(--border);
-      color: var(--text);
-      box-shadow: none;
-    }
-    .btn-proceed-secondary:hover { background: #2b211b; transform: none; }
 
     @media (prefers-reduced-motion: reduce) {
       .dots span { animation: none; }
     }
 
     @media (max-width: 480px) {
-      .card-inner { padding: 22px 20px 24px; }
+      .card-inner { padding: 22px 20px 20px; }
       .logo-main  { font-size: 38px; }
       .success-btn-row { grid-template-columns: 1fr; }
     }
